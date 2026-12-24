@@ -33,7 +33,8 @@ const UserRoutes = () => {
   const navigate = useNavigate();
 
   const isAdmin = userData?.role === "admin" || user?.email === "geral@bazartv-ao.com";
-  const hasPendingPayment = userData?.status === 'waiting_payment' || userData?.status === 'pending';
+  const currentStatus = userData?.status as string | undefined;
+  const hasPendingPayment = currentStatus === "waiting_payment" || currentStatus === "pending";
 
   return (
     <Routes>

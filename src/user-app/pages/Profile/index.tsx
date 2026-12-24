@@ -215,7 +215,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
   const [otherProfileData, setOtherProfileData] = useState<User | null>(() => {
     return getPersistentCache(`bazar_profile_${routeUserId || myUid}`);
   });
-  const displayUser: User = isOwnProfile ? (userData || parentUser || {}) : (otherProfileData || {});
+ const displayUser: User = (isOwnProfile ? (userData || parentUser || {}) : (otherProfileData || {})) as User;
 
   const [savedClipsList, setSavedClipsList] = useState<ClipItem[]>([]);
   const [publishedClipsList, setPublishedClipsList] = useState<ClipItem[]>(() => {
