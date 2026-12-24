@@ -4,6 +4,9 @@ import { onAuthStateChanged, User, signOut } from 'firebase/auth';
 import { doc, onSnapshot, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 import { UserData } from '../types';
+import { initPushNotifications, removePushToken } from '../../user-app/pages/ClipsFeed/PushNotification';
+
+export const ADMIN_FALLBACK_EMAIL = 'geral@bazartv-ao.com';
 
 export interface SystemConfig {
   maintenanceMode: boolean;
@@ -76,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const ref = doc(db, 'users', user.uid);
           await updateDoc(ref, { active_sessions: arrayRemove(deviceId) }).catch(() => {});
         }
+        await removePushToken(user.uid).catch(() => {});
       }
       await signOut(auth);
     } catch (err: unknown) {
@@ -84,9 +88,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    const unsubSettings = onSnapshot(doc(db, 'settings', 'platform'), (snap) => {
-      if (snap.exists()) setSysConfig(snap.data() as SystemConfig);
-    });
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'platform'),
+      (snap) => {
+        if (snap.exists()) setSysConfig(snap.data() as SystemConfig);
+      },
+      (err) => {
+        if (err.code !== 'permission-denied') {
+          console.warn('Erro ao ouvir configurações da plataforma:', err.message);
+        }
+      }
+    );
 
     let unsubscribeFirestore: (() => void) | null = null;
 
@@ -105,56 +117,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // Inicializa FCM silenciosamente caso o utilizador já tenha concedido permissão de notificações
+      void initPushNotifications(firebaseUser.uid, false);
+
       const ref = doc(db, 'users', firebaseUser.uid);
-      unsubscribeFirestore = onSnapshot(ref, (snap) => {
-        if (!snap.exists()) {
+      unsubscribeFirestore = onSnapshot(
+        ref,
+        (snap) => {
+          if (!snap.exists()) {
+            setLoading(false);
+            return;
+          }
+
+          const data = snap.data() as SocialUserData;
+          const userIsAdmin =
+            data.role === 'admin' || firebaseUser.email === ADMIN_FALLBACK_EMAIL;
+          let userIsExpired = false;
+
+          if (!userIsAdmin) {
+            const endDate = parseFirestoreDate(data.subscriptionEnds);
+            if (endDate && new Date() > endDate) {
+              userIsExpired = true;
+            }
+            if (data.subscriptionStatus !== 'active' && data.plan !== 'membro') {
+              userIsExpired = true;
+            }
+          }
+
+          let deviceId = localStorage.getItem('bazar_device_id');
+          if (!deviceId) {
+            deviceId = Math.random().toString(36).substring(2, 15);
+            localStorage.setItem('bazar_device_id', deviceId);
+          }
+
+          const sessions = data.active_sessions || [];
+          const hasDevice = sessions.some((s) =>
+            typeof s === 'string' ? s === deviceId : s.deviceId === deviceId || s.id === deviceId
+          );
+
+          if (!hasDevice && !userIsAdmin) {
+            const limits: Record<string, number> = {
+              mobile: 1,
+              standard: 1,
+              premium: 2,
+              familia: 4,
+              membro: 2,
+            };
+            const planLimit = limits[data.plan?.toLowerCase() || 'membro'] || 1;
+
+            if (sessions.length < planLimit) {
+              updateDoc(ref, { active_sessions: arrayUnion(deviceId) }).catch(() => {});
+            }
+          }
+
+          setIsExpired(userIsExpired);
+          setUserData(data);
           setLoading(false);
-          return;
-        }
-
-        const data = snap.data() as SocialUserData;
-        let userIsExpired = false;
-
-        if (data.role !== 'admin') {
-          const endDate = parseFirestoreDate(data.subscriptionEnds);
-          if (endDate && new Date() > endDate) {
-            userIsExpired = true;
+        },
+        (err) => {
+          if (err.code !== 'permission-denied') {
+            console.warn('Erro ao sincronizar perfil do utilizador:', err.message);
           }
-          if (data.subscriptionStatus !== 'active' && data.plan !== 'membro') {
-            userIsExpired = true;
-          }
+          setLoading(false);
         }
-
-        let deviceId = localStorage.getItem('bazar_device_id');
-        if (!deviceId) {
-          deviceId = Math.random().toString(36).substring(2, 15);
-          localStorage.setItem('bazar_device_id', deviceId);
-        }
-
-        const sessions = data.active_sessions || [];
-        const hasDevice = sessions.some((s) =>
-          typeof s === 'string' ? s === deviceId : s.deviceId === deviceId || s.id === deviceId
-        );
-
-        if (!hasDevice && data.role !== 'admin') {
-          const limits: Record<string, number> = {
-            mobile: 1,
-            standard: 1,
-            premium: 2,
-            familia: 4,
-            membro: 2,
-          };
-          const planLimit = limits[data.plan?.toLowerCase() || 'membro'] || 1;
-
-          if (sessions.length < planLimit) {
-            updateDoc(ref, { active_sessions: arrayUnion(deviceId) }).catch(() => {});
-          }
-        }
-
-        setIsExpired(userIsExpired);
-        setUserData(data);
-        setLoading(false);
-      });
+      );
     });
 
     return () => {
@@ -164,13 +190,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const isAdmin =
+    Boolean(user) &&
+    (userData?.role === 'admin' || user?.email === ADMIN_FALLBACK_EMAIL);
+
   return (
     <AuthContext.Provider
       value={{
         user,
         userData,
         loading,
-        isAdmin: userData?.role === 'admin',
+        isAdmin,
         isExpired,
         sysConfig,
         logout,

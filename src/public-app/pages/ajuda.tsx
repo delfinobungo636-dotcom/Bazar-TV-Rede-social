@@ -39,7 +39,7 @@ const AjudaPage = () => {
       a: 'Toque duplo no vídeo para gosto rápido, painel lateral para comentários em tempo real ou partilha directa com os teus amigos na rede.'
     },
     {
-      q: 'O ecossistema Bazar TV é pago?',
+      q: 'O ecossistema Bazar Social é pago?',
       a: 'Para fãs e criadores de conteúdo base, a rede social é 100% gratuita. Planos B2B ou patrocínios de marca são opcionais.'
     }
   ];

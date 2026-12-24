@@ -114,13 +114,18 @@ const ContentIntelligence = () => {
       setContents(data);
       setTotalStorageGB(Number((calculatedStorageBytes / 1024).toFixed(2)));
       setLoading(false);
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir conteúdos:', err.message);
+      }
+      setLoading(false);
     });
 
     const unsubscribeSessions = onSnapshot(collection(db, "active_sessions"), (snapshot) => {
       const activeCount = snapshot.size;
       setActiveUsers(activeCount);
       setTotalBandwidthGB(Number((activeCount * 0.1 * 1.5).toFixed(2)));
-    });
+    }, () => {});
 
     return () => { 
       unsubscribeClips(); 

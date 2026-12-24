@@ -3,6 +3,7 @@ import { X, Loader2, CheckCircle2 } from 'lucide-react';
 import { auth } from '../../../shared/services/firebase';
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { useNavigate } from 'react-router-dom';
+import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -140,9 +141,9 @@ const LoginModal = ({ isOpen, onClose, onSwitchToRegister }: LoginModalProps) =>
       </button>
 
       <div className="w-full max-w-sm mx-auto space-y-6">
-        <div className="text-center">
-          <h2 className="text-2xl md:text-3xl font-black tracking-tight text-red-600">BAZAR TV</h2>
-          <p className={`text-xs mt-1 ${mutedTextClass}`}>Entra na tua conta para continuar</p>
+        <div className="text-center flex flex-col items-center">
+          <BazarSocialLogo variant={isDay ? 'light' : 'dark'} size="lg" />
+          <p className={`text-xs mt-2 ${mutedTextClass}`}>Entra na tua conta Bazar Social para continuar</p>
         </div>
 
         {error && (

@@ -34,6 +34,21 @@ service cloud.firestore {
       match /savedClips/{clipId} {
         allow read, write: if isOwner(userId);
       }
+      match /following/{targetId} {
+        allow read: if true;
+        allow write: if isOwner(userId);
+      }
+      match /followers/{followerId} {
+        allow read: if true;
+        allow write: if isSignedIn() && request.auth.uid == followerId;
+      }
+      match /private/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /meusCortes/{clipId} {
+        allow read: if true;
+        allow write: if isOwner(userId) || isAdmin();
+      }
     }
 
     // 3. Cortes / Vídeos (Leitura pública; edição/exclusão só pelo autor ou Admin)
@@ -55,6 +70,82 @@ service cloud.firestore {
         allow create: if isSignedIn();
         allow delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       }
+    }
+
+    // 3B. Pastas NoSQL Particionadas de Alta Escala (Baixa Latência + Sharding)
+    match /clip_metrics/{clipId} {
+      allow read: if true;
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin();
+
+      match /shards/{shardId} {
+        allow read: if true;
+        allow create, update: if true; // Permite incremento de views/engagement distribuído
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /clip_interactions/{clipId} {
+      allow read: if true;
+
+      match /likes/{userId} {
+        allow read: if true;
+        allow create, update, delete: if isOwner(userId);
+      }
+      match /saves/{userId} {
+        allow read: if isOwner(userId);
+        allow create, update, delete: if isOwner(userId);
+      }
+      match /views/{viewerId} {
+        allow read: if true;
+        allow create, update: if true;
+      }
+    }
+
+    match /clip_comments/{clipId}/items/{commentId} {
+      allow read: if true;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /feed_buckets/{provinceSlug}/clips/{clipId} {
+      allow read: if true;
+      allow create: if isSignedIn() && request.resource.data.publisherId == request.auth.uid;
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.publisherId == request.auth.uid);
+    }
+
+    match /creator_profiles/{creatorId} {
+      allow read: if true;
+      allow create, update: if isOwner(creatorId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /creator_stats/{creatorId} {
+      allow read: if true;
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin();
+    }
+
+    match /user_vault/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+
+      match /saved/{clipId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /published/{clipId} {
+        allow read: if true;
+        allow write: if isOwner(userId) || isAdmin();
+      }
+      match /following/{targetId} {
+        allow read: if true;
+        allow write: if isOwner(userId);
+      }
+    }
+
+    match /monetization_ledger/{userId}/events/{eventId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false; // Append-only ledger
     }
 
     // 4. Stories (Com suporte a expiração)
@@ -79,11 +170,55 @@ service cloud.firestore {
       );
     }
 
-    // 6. Grupos, Mensagens e Sessões Ativas
+    match /social_notifications/{notificationId} {
+      allow read: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        resource.data.userId == request.auth.uid
+      );
+      allow create: if isSignedIn();
+      allow update, delete: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        resource.data.userId == request.auth.uid
+      );
+    }
+
+    // 6. Grupos, Mensagens, Chamadas e Sessões Ativas
     match /groups/{groupId} {
       allow read: if true;
       allow create: if isSignedIn();
       allow update, delete: if isSignedIn();
+
+      match /messages/{msgId} {
+        allow read, write: if isSignedIn();
+      }
+      match /joinRequests/{reqId} {
+        allow read, write: if isSignedIn();
+      }
+      match /calls/{callId} {
+        allow read, write: if isSignedIn();
+        match /{sub=**} {
+          allow read, write: if isSignedIn();
+        }
+      }
+    }
+
+    match /messages/{messageId} {
+      allow read: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid
+      );
+      allow create: if isSignedIn() && request.resource.data.senderId == request.auth.uid;
+      allow update, delete: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid
+      );
+    }
+
+    match /calls/{calleeId} {
+      allow read, write: if isSignedIn();
+      match /{candidates=**} {
+        allow read, write: if isSignedIn();
+      }
     }
 
     match /chats/{chatId} {
@@ -95,6 +230,10 @@ service cloud.firestore {
     }
 
     match /active_sessions/{sessionId} {
+      allow read, write: if true;
+    }
+
+    match /social_active_sessions/{sessionId} {
       allow read, write: if true;
     }
   }

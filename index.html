@@ -2,18 +2,36 @@
 <html lang="pt-AO">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bazar TV</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Bazar Social</title>
+    <meta
+      name="description"
+      content="Bazar Social — Rede social angolana de vídeos curtos verticais, stories e comunidades em ecrã inteiro."
+    />
+    <meta property="og:title" content="Bazar Social" />
+    <meta
+      property="og:description"
+      content="Vídeos curtos verticais, stories de 24h e comunidades ao vivo em Angola."
+    />
+    <meta property="og:type" content="website" />
 
-    <!-- LIGAÇÃO PARA O PWA (APP INSTALÁVEL) -->
+    <!-- PWA FULL-SCREEN (ANDROID + IOS SAFARI) -->
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#dc2626" />
-    
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Bazar Social" />
   </head>
-  <body>
+  <body class="bg-[#050505] text-white antialiased">
     <div id="root"></div>
-    
-    <!-- A barra "/" foi adicionada aqui para evitar o ecrã branco nas rotas -->
+
+    <!-- A barra "/" evita ecrã branco nas rotas SPA -->
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

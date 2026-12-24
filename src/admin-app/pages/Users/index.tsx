@@ -50,6 +50,11 @@ export default function CommunityMaster() {
       const usersList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as UserData[];
       setUsers(usersList);
       setLoading(false);
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir utilizadores:', err.message);
+      }
+      setLoading(false);
     });
 
     const qTickets = query(collection(db, "community_support_tickets"), orderBy("createdAt", "desc"));

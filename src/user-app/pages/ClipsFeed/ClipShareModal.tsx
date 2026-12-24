@@ -120,7 +120,7 @@ export const ClipShareModal: React.FC<ShareModalProps> = memo(({
                 label="WhatsApp" 
                 icon="W" 
                 onClick={() => {
-                  const text = encodeURIComponent(`Vê este corte incrível no Bazar TV: ${clip.videoUrl}`);
+                  const text = encodeURIComponent(`Vê este corte incrível na Bazar Social: ${clip.videoUrl}`);
                   window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
                 }} 
               />
@@ -162,7 +162,7 @@ export const ClipShareModal: React.FC<ShareModalProps> = memo(({
                   <Repeat size={18} />
                 </div>
                 <div className="text-left">
-                  <p className="font-black text-sm text-zinc-900">Republicar no Bazar TV</p>
+                  <p className="font-black text-sm text-zinc-900">Republicar na Bazar Social</p>
                   <p className="text-[11px] text-zinc-500 font-medium">Partilhar instantaneamente no feed</p>
                 </div>
               </div>

@@ -113,7 +113,7 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                   <img src={user.profileImage || avatarFallback(user.name)} alt="" className="w-9 h-9 rounded-full object-cover shrink-0" />
                   <div className="min-w-0">
                     <p className="font-black text-xs truncate">{user.name || 'Membro'}</p>
-                    <p className={`text-[9px] ${mutedClass}`}>Bazar TV Member</p>
+                    <p className={`text-[9px] ${mutedClass}`}>Membro Bazar Social</p>
                   </div>
                 </div>
 

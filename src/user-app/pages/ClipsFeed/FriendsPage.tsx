@@ -1,18 +1,10 @@
-// FriendsPage.tsx — Bazar TV Friends / Community
-// Full-screen, Firebase-connected friends experience.
-// Preserves the original friendship model and adds:
-// - live profile/request synchronization
-// - paginated suggestions
-// - sharper search and filtering
-// - professional responsive cards
-// - friend/request actions without losing existing behavior
-// - full-screen member/profile inspection surface
-// - safe optimistic UI with Firebase rollback
-// - TELEMETRY PRESENCE TRACKING INTEGRATION (/friends)
-
+// FriendsPage.tsx — Bazar TV Social Relationships & Community Hub
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { db } from '../../../shared/services/firebase';
 import { useAuth } from '../../../modules/auth/auth.hooks';
+import { triggerSocialNotification } from '../../../shared/services/NotificationService';
+import { useModalBackHandler } from '../../../shared/hook/useModalBackHandler';
 import {
   arrayUnion,
   arrayRemove,
@@ -24,14 +16,15 @@ import {
   onSnapshot,
   orderBy,
   query,
+  setDoc,
   startAfter,
-  updateDoc,
   writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  ArrowUpRight,
   UserPlus,
   UserCheck,
   UserX,
@@ -44,7 +37,6 @@ import {
   RefreshCw,
   X,
   Check,
-  UserRound,
   Sparkles,
 } from 'lucide-react';
 
@@ -71,17 +63,15 @@ const PAGE_SIZE = 20;
 
 const useTimeBasedTheme = (): boolean => {
   const [isDayTime, setIsDayTime] = useState<boolean>(true);
-
   useEffect(() => {
-    const checkTime = () => {
+    const check = () => {
       const hour = new Date().getHours();
       setIsDayTime(hour >= 6 && hour < 19);
     };
-    checkTime();
-    const interval = setInterval(checkTime, 60000);
+    check();
+    const interval = setInterval(check, 60000);
     return () => clearInterval(interval);
   }, []);
-
   return isDayTime;
 };
 
@@ -101,8 +91,11 @@ const normalizeUser = (id: string, data: DocumentData): FriendUser => ({
 
 export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onShowToast }) => {
   const isDay = useTimeBasedTheme();
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, userData } = useAuth();
   const myUid = user?.uid || '';
+  const myName = userData?.name || user?.displayName || 'Membro Bazar';
+  const myAvatar = userData?.profileImage || user?.photoURL || '';
 
   const [activeTab, setActiveTab] = useState<FriendsTab>('sugestoes');
   const [loading, setLoading] = useState(false);
@@ -123,39 +116,51 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [suggestionCursor, setSuggestionCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [hasMoreSuggestions, setHasMoreSuggestions] = useState(true);
-  const [showSearchOnly, setShowSearchOnly] = useState(false);
 
   const requestSyncUnsubscribe = useRef<(() => void) | null>(null);
-
   const showToast = useCallback((msg: string) => onShowToast?.(msg), [onShowToast]);
 
-  // ============================================================================
-  // HOOK DE SINCRONIZAÇÃO DE PRESENÇA EM TEMPO REAL PARA A TELEMETRIA (/friends)
-  // ============================================================================
+  const handleBackNavigation = useCallback(() => {
+    if (selectedUser) {
+      setSelectedUser(null);
+      return;
+    }
+    onClose();
+  }, [selectedUser, onClose]);
+
+  useModalBackHandler(isOpen, handleBackNavigation, 'friends-hub');
+
+  // Presença segura em active_sessions (com setDoc merge para nunca falhar com not-found)
   useEffect(() => {
     if (!isOpen || !myUid) return;
+    const sessionRef = doc(db, 'active_sessions', myUid);
 
-    const sessionRef = doc(db, 'social_active_sessions', myUid);
+    setDoc(
+      sessionRef,
+      {
+        uid: myUid,
+        pathName: '/friends',
+        currentRoute: '/friends',
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    ).catch(() => {});
 
-    // Quando a modal de amigos abre, força a rota na telemetria para /friends
-    updateDoc(sessionRef, {
-      pathName: '/friends',
-      updatedAt: new Date().toISOString(),
-    }).catch((err) => console.warn('Atualização de presença /friends (não crítico):', err));
-
-    // Quando fecha ou desmonta a modal, devolve a rota para o caminho atual ou /clips
     return () => {
-      if (myUid) {
-        updateDoc(sessionRef, {
+      setDoc(
+        sessionRef,
+        {
           pathName: window.location.pathname || '/clips',
+          currentRoute: window.location.pathname || '/clips',
           updatedAt: new Date().toISOString(),
-        }).catch(() => {});
-      }
+        },
+        { merge: true }
+      ).catch(() => {});
     };
   }, [isOpen, myUid]);
 
   const setBusy = (id: string, busy: boolean) => {
-    setBusyIds(prev => {
+    setBusyIds((prev) => {
       const next = new Set(prev);
       if (busy) next.add(id);
       else next.delete(id);
@@ -166,10 +171,8 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
   const fetchUsersByIds = useCallback(async (ids: string[]): Promise<FriendUser[]> => {
     if (!ids.length) return [];
     const uniqueIds = [...new Set(ids)].filter(Boolean);
-    const snaps = await Promise.all(uniqueIds.map(id => getDoc(doc(db, 'users', id))));
-    return snaps
-      .filter(s => s.exists())
-      .map(s => normalizeUser(s.id, s.data()));
+    const snaps = await Promise.all(uniqueIds.map((id) => getDoc(doc(db, 'users', id))));
+    return snaps.filter((s) => s.exists()).map((s) => normalizeUser(s.id, s.data()));
   }, []);
 
   const loadRelationships = useCallback(async () => {
@@ -203,70 +206,61 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
     }
   }, [fetchUsersByIds, myUid, showToast]);
 
-  const loadSuggestions = useCallback(async (reset = false) => {
-    if (!myUid) return;
+  const loadSuggestions = useCallback(
+    async (reset = false) => {
+      if (!myUid) return;
+      if (reset) setRefreshing(true);
+      else setLoadingMore(true);
 
-    if (reset) setRefreshing(true);
-    else setLoadingMore(true);
+      try {
+        const excluded = new Set([myUid, ...myFriendIds, ...incomingIds, ...outgoingIds]);
 
-    try {
-      const excluded = new Set([
-        myUid,
-        ...myFriendIds,
-        ...incomingIds,
-        ...outgoingIds,
-      ]);
-
-      let q = query(
-        collection(db, 'users'),
-        orderBy('name'),
-        limit(PAGE_SIZE),
-      );
-
-      if (!reset && suggestionCursor) {
-        q = query(
-          collection(db, 'users'),
-          orderBy('name'),
-          startAfter(suggestionCursor),
-          limit(PAGE_SIZE),
-        );
-      }
-
-      const snap = await getDocs(q);
-      const page = snap.docs
-        .map(d => normalizeUser(d.id, d.data()))
-        .filter(u => !excluded.has(u.id));
-
-      setSuggestions(prev => {
-        if (reset) return page;
-        const existing = new Set(prev.map(u => u.id));
-        return [...prev, ...page.filter(u => !existing.has(u.id))];
-      });
-
-      setSuggestionCursor(snap.docs.length ? snap.docs[snap.docs.length - 1] : null);
-      setHasMoreSuggestions(snap.docs.length === PAGE_SIZE);
-    } catch (e) {
-      console.error('Erro ao carregar sugestões:', e);
-      if (reset) {
-        try {
-          const fallbackSnap = await getDocs(query(collection(db, 'users'), limit(PAGE_SIZE)));
-          const excluded = new Set([myUid, ...myFriendIds, ...incomingIds, ...outgoingIds]);
-          const page = fallbackSnap.docs
-            .map(d => normalizeUser(d.id, d.data()))
-            .filter(u => !excluded.has(u.id));
-          setSuggestions(page);
-          setSuggestionCursor(null);
-          setHasMoreSuggestions(false);
-        } catch (fallbackError) {
-          console.error('Fallback de sugestões:', fallbackError);
-          showToast('Não foi possível carregar sugestões.');
+        let q = query(collection(db, 'users'), orderBy('name'), limit(PAGE_SIZE));
+        if (!reset && suggestionCursor) {
+          q = query(
+            collection(db, 'users'),
+            orderBy('name'),
+            startAfter(suggestionCursor),
+            limit(PAGE_SIZE)
+          );
         }
+
+        const snap = await getDocs(q);
+        const page = snap.docs
+          .map((d) => normalizeUser(d.id, d.data()))
+          .filter((u) => !excluded.has(u.id));
+
+        setSuggestions((prev) => {
+          if (reset) return page;
+          const existing = new Set(prev.map((u) => u.id));
+          return [...prev, ...page.filter((u) => !existing.has(u.id))];
+        });
+
+        setSuggestionCursor(snap.docs.length ? snap.docs[snap.docs.length - 1] : null);
+        setHasMoreSuggestions(snap.docs.length === PAGE_SIZE);
+      } catch {
+        if (reset) {
+          try {
+            const fallbackSnap = await getDocs(query(collection(db, 'users'), limit(PAGE_SIZE)));
+            const excluded = new Set([myUid, ...myFriendIds, ...incomingIds, ...outgoingIds]);
+            setSuggestions(
+              fallbackSnap.docs
+                .map((d) => normalizeUser(d.id, d.data()))
+                .filter((u) => !excluded.has(u.id))
+            );
+            setSuggestionCursor(null);
+            setHasMoreSuggestions(false);
+          } catch {
+            showToast('Não foi possível carregar sugestões.');
+          }
+        }
+      } finally {
+        setRefreshing(false);
+        setLoadingMore(false);
       }
-    } finally {
-      setRefreshing(false);
-      setLoadingMore(false);
-    }
-  }, [incomingIds, myFriendIds, myUid, outgoingIds, showToast, suggestionCursor]);
+    },
+    [incomingIds, myFriendIds, myUid, outgoingIds, showToast, suggestionCursor]
+  );
 
   useEffect(() => {
     if (!isOpen || !myUid) return;
@@ -278,66 +272,82 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
     setSuggestionCursor(null);
     setHasMoreSuggestions(true);
     void loadSuggestions(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, myUid]);
 
-  // Sincronização em tempo real das coleções do utilizador atual.
   useEffect(() => {
     if (!isOpen || !myUid) return;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', myUid),
+      async (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const friends: string[] = Array.isArray(data.friends) ? data.friends : [];
+        const incoming: string[] = Array.isArray(data.incomingRequests) ? data.incomingRequests : [];
+        const outgoing: string[] = Array.isArray(data.outgoingRequests) ? data.outgoingRequests : [];
 
-    const unsubscribe = onSnapshot(doc(db, 'users', myUid), async snap => {
-      if (!snap.exists()) return;
-      const data = snap.data();
-      const friends: string[] = Array.isArray(data.friends) ? data.friends : [];
-      const incoming: string[] = Array.isArray(data.incomingRequests) ? data.incomingRequests : [];
-      const outgoing: string[] = Array.isArray(data.outgoingRequests) ? data.outgoingRequests : [];
+        setMyFriendIds(friends);
+        setIncomingIds(incoming);
+        setOutgoingIds(outgoing);
 
-      setMyFriendIds(friends);
-      setIncomingIds(incoming);
-      setOutgoingIds(outgoing);
-
-      try {
-        const [incomingList, outgoingList, friendsList] = await Promise.all([
-          fetchUsersByIds(incoming),
-          fetchUsersByIds(outgoing),
-          fetchUsersByIds(friends),
-        ]);
-        setIncomingUsers(incomingList);
-        setOutgoingUsers(outgoingList);
-        setFriendUsers(friendsList);
-      } catch (e) {
-        console.error('Erro na sincronização dos amigos:', e);
+        try {
+          const [incomingList, outgoingList, friendsList] = await Promise.all([
+            fetchUsersByIds(incoming),
+            fetchUsersByIds(outgoing),
+            fetchUsersByIds(friends),
+          ]);
+          setIncomingUsers(incomingList);
+          setOutgoingUsers(outgoingList);
+          setFriendUsers(friendsList);
+        } catch (e) {
+          console.error('Erro na sincronização dos amigos:', e);
+        }
+      },
+      (err) => {
+        if (err.code !== 'permission-denied') {
+          console.warn('Erro ao sincronizar relações de amizade:', err.message);
+        }
       }
-    });
-
+    );
     return unsubscribe;
   }, [fetchUsersByIds, isOpen, myUid]);
 
-  useEffect(() => {
-    return () => requestSyncUnsubscribe.current?.();
-  }, []);
+  useEffect(() => () => requestSyncUnsubscribe.current?.(), []);
+
+  const getRelationLabel = (targetId: string): string => {
+    if (myFriendIds.includes(targetId)) return 'Amigos mútuos';
+    if (incomingIds.includes(targetId)) return 'Pedido recebido';
+    if (outgoingIds.includes(targetId)) return 'Pedido enviado';
+    return 'Sugestão';
+  };
 
   const handleSendRequest = async (targetId: string) => {
     if (!myUid || busyIds.has(targetId) || myFriendIds.includes(targetId) || outgoingIds.includes(targetId)) return;
     setBusy(targetId, true);
 
     const previousSuggestions = suggestions;
-    const target = suggestions.find(u => u.id === targetId);
+    const target = suggestions.find((u) => u.id === targetId);
 
-    setSuggestions(prev => prev.filter(u => u.id !== targetId));
-    setOutgoingIds(prev => [...new Set([...prev, targetId])]);
-    if (target) setOutgoingUsers(prev => [...prev.filter(u => u.id !== targetId), target]);
+    setSuggestions((prev) => prev.filter((u) => u.id !== targetId));
+    setOutgoingIds((prev) => [...new Set([...prev, targetId])]);
+    if (target) setOutgoingUsers((prev) => [...prev.filter((u) => u.id !== targetId), target]);
 
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'users', myUid), { outgoingRequests: arrayUnion(targetId) });
       batch.update(doc(db, 'users', targetId), { incomingRequests: arrayUnion(myUid) });
       await batch.commit();
+
+      void triggerSocialNotification(targetId, 'friend_request', myUid, myName, myAvatar, {
+        textPreview: 'Enviou-te um pedido de amizade.',
+      });
+
       showToast('Pedido de amizade enviado!');
     } catch (e) {
       console.error(e);
       setSuggestions(previousSuggestions);
-      setOutgoingIds(prev => prev.filter(id => id !== targetId));
-      setOutgoingUsers(prev => prev.filter(u => u.id !== targetId));
+      setOutgoingIds((prev) => prev.filter((id) => id !== targetId));
+      setOutgoingUsers((prev) => prev.filter((u) => u.id !== targetId));
       showToast('Erro ao enviar pedido.');
     } finally {
       setBusy(targetId, false);
@@ -352,11 +362,10 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
       batch.update(doc(db, 'users', myUid), { outgoingRequests: arrayRemove(targetId) });
       batch.update(doc(db, 'users', targetId), { incomingRequests: arrayRemove(myUid) });
       await batch.commit();
-      setOutgoingIds(prev => prev.filter(id => id !== targetId));
-      setOutgoingUsers(prev => prev.filter(u => u.id !== targetId));
+      setOutgoingIds((prev) => prev.filter((id) => id !== targetId));
+      setOutgoingUsers((prev) => prev.filter((u) => u.id !== targetId));
       showToast('Pedido cancelado.');
-    } catch (e) {
-      console.error(e);
+    } catch {
       showToast('Não foi possível cancelar o pedido.');
     } finally {
       setBusy(targetId, false);
@@ -378,14 +387,18 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
       });
       await batch.commit();
 
-      setIncomingIds(prev => prev.filter(id => id !== targetId));
-      setMyFriendIds(prev => [...new Set([...prev, targetId])]);
-      const acceptedUser = incomingUsers.find(u => u.id === targetId);
-      setIncomingUsers(prev => prev.filter(u => u.id !== targetId));
-      if (acceptedUser) setFriendUsers(prev => [...prev.filter(u => u.id !== targetId), acceptedUser]);
+      setIncomingIds((prev) => prev.filter((id) => id !== targetId));
+      setMyFriendIds((prev) => [...new Set([...prev, targetId])]);
+      const acceptedUser = incomingUsers.find((u) => u.id === targetId);
+      setIncomingUsers((prev) => prev.filter((u) => u.id !== targetId));
+      if (acceptedUser) setFriendUsers((prev) => [...prev.filter((u) => u.id !== targetId), acceptedUser]);
+
+      void triggerSocialNotification(targetId, 'friend_accepted', myUid, myName, myAvatar, {
+        textPreview: 'Aceitou o teu pedido de amizade!',
+      });
+
       showToast('Agora são amigos!');
-    } catch (e) {
-      console.error(e);
+    } catch {
       showToast('Erro ao aceitar pedido.');
     } finally {
       setBusy(targetId, false);
@@ -400,189 +413,214 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
       batch.update(doc(db, 'users', myUid), { incomingRequests: arrayRemove(targetId) });
       batch.update(doc(db, 'users', targetId), { outgoingRequests: arrayRemove(myUid) });
       await batch.commit();
-      setIncomingIds(prev => prev.filter(id => id !== targetId));
-      setIncomingUsers(prev => prev.filter(u => u.id !== targetId));
+      setIncomingIds((prev) => prev.filter((id) => id !== targetId));
+      setIncomingUsers((prev) => prev.filter((u) => u.id !== targetId));
       showToast('Pedido recusado.');
-    } catch (e) {
-      console.error(e);
+    } catch {
       showToast('Não foi possível recusar o pedido.');
     } finally {
       setBusy(targetId, false);
     }
   };
 
+  const handleUnfriend = async (targetId: string) => {
+    if (!myUid || busyIds.has(targetId)) return;
+    setBusy(targetId, true);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', myUid), { friends: arrayRemove(targetId) });
+      batch.update(doc(db, 'users', targetId), { friends: arrayRemove(myUid) });
+      await batch.commit();
+      setMyFriendIds((prev) => prev.filter((id) => id !== targetId));
+      setFriendUsers((prev) => prev.filter((u) => u.id !== targetId));
+      showToast('Amizade removida.');
+    } catch {
+      showToast('Erro ao remover amizade.');
+    } finally {
+      setBusy(targetId, false);
+    }
+  };
+
+  const openFullProfile = (targetId: string) => {
+    setSelectedUser(null);
+    onClose();
+    navigate(`/profile/${targetId}`);
+  };
+
   const filtered = useMemo(() => {
-    const source = activeTab === 'sugestoes'
-      ? suggestions
-      : activeTab === 'recebidos'
+    const source =
+      activeTab === 'sugestoes'
+        ? suggestions
+        : activeTab === 'recebidos'
         ? incomingUsers
         : activeTab === 'enviados'
-          ? outgoingUsers
-          : friendUsers;
+        ? outgoingUsers
+        : friendUsers;
 
     const term = searchText.trim().toLowerCase();
     if (!term) return source;
-
-    return source.filter(u =>
-      (u.name || '').toLowerCase().includes(term) ||
-      (u.username || '').toLowerCase().includes(term) ||
-      (u.bio || '').toLowerCase().includes(term)
+    return source.filter(
+      (u) =>
+        (u.name || '').toLowerCase().includes(term) ||
+        (u.username || '').toLowerCase().includes(term) ||
+        (u.bio || '').toLowerCase().includes(term)
     );
   }, [activeTab, friendUsers, incomingUsers, outgoingUsers, searchText, suggestions]);
 
-  const counts = useMemo(() => ({
-    suggestions: suggestions.length,
-    incoming: incomingIds.length,
-    outgoing: outgoingIds.length,
-    friends: myFriendIds.length,
-  }), [incomingIds.length, myFriendIds.length, outgoingIds.length, suggestions.length]);
+  const counts = useMemo(
+    () => ({
+      suggestions: suggestions.length,
+      incoming: incomingIds.length,
+      outgoing: outgoingIds.length,
+      friends: myFriendIds.length,
+    }),
+    [incomingIds.length, myFriendIds.length, outgoingIds.length, suggestions.length]
+  );
 
   if (!isOpen) return null;
 
-  const bgClass = isDay ? 'bg-white text-zinc-950' : 'bg-black text-white';
-  const borderClass = isDay ? 'border-zinc-200' : 'border-zinc-800';
-  const cardClass = isDay ? 'bg-white border-zinc-200' : 'bg-[#0b0b0b] border-zinc-800';
-  const softClass = isDay ? 'bg-zinc-100' : 'bg-zinc-900';
+  const bgClass = isDay ? 'bg-[#f6f7f9] text-zinc-950' : 'bg-[#08080a] text-white';
+  const borderClass = isDay ? 'border-zinc-200' : 'border-white/[0.08]';
+  const cardClass = isDay ? 'bg-white border-zinc-200' : 'bg-[#111114] border-white/[0.08]';
+  const softClass = isDay ? 'bg-zinc-100' : 'bg-white/[0.07]';
   const mutedClass = isDay ? 'text-zinc-500' : 'text-zinc-400';
 
-  const renderAvatar = (u: FriendUser, size = 'w-12 h-12') => (
-    <div className={`${size} rounded-full bg-zinc-800 overflow-hidden shrink-0 border ${isDay ? 'border-zinc-200' : 'border-zinc-800'}`}>
-      <img src={u.profileImage || avatarFallback(u.name)} alt="" className="w-full h-full object-cover" />
+  const renderAvatar = (u: FriendUser, size = 'w-14 h-14') => (
+    <div className={`${size} rounded-full bg-zinc-800 overflow-hidden shrink-0 border ${borderClass}`}>
+      <img
+        src={u.profileImage || avatarFallback(u.name)}
+        alt={u.name || 'Utilizador'}
+        referrerPolicy="no-referrer"
+        className="w-full h-full object-cover"
+      />
     </div>
   );
 
   const renderUserCard = (u: FriendUser, action: React.ReactNode) => (
     <article
       key={u.id}
-      className={`group relative overflow-hidden rounded-3xl border transition-all duration-200 ${cardClass} hover:shadow-xl hover:-translate-y-0.5`}
+      className={`group relative overflow-hidden rounded-3xl border transition-all duration-200 ${cardClass}`}
     >
-      <div className="h-16 bg-gradient-to-r from-red-600/20 via-purple-600/10 to-blue-600/20" />
+      <div className="h-14 bg-gradient-to-r from-red-600/20 via-orange-500/10 to-zinc-500/10" />
       <div className="px-4 pb-4 -mt-6">
         <div className="flex items-end justify-between gap-2">
-          <button onClick={() => setSelectedUser(u)} className="text-left">
-            <div className="ring-4 ring-inherit rounded-full">{renderAvatar(u, 'w-14 h-14')}</div>
+          <button type="button" onClick={() => setSelectedUser(u)} className="text-left">
+            {renderAvatar(u, 'w-14 h-14')}
           </button>
-          <button
-            onClick={() => setSelectedUser(u)}
-            className={`w-9 h-9 rounded-full flex items-center justify-center ${softClass}`}
-            aria-label={`Abrir ${u.name || 'utilizador'}`}
-          >
-            <MoreVertical size={16} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <span className={`text-[10px] font-bold ${mutedClass}`}>
+              {getRelationLabel(u.id)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedUser(u)}
+              className={`w-9 h-9 rounded-full flex items-center justify-center ${softClass}`}
+              aria-label={`Ver ${u.name || 'utilizador'}`}
+            >
+              <MoreVertical size={15} />
+            </button>
+          </div>
         </div>
 
-        <button onClick={() => setSelectedUser(u)} className="text-left w-full mt-2">
+        <button type="button" onClick={() => setSelectedUser(u)} className="text-left w-full mt-2.5">
           <div className="flex items-center gap-1 min-w-0">
             <h3 className="font-black text-sm truncate">{u.name || 'Utilizador'}</h3>
             {u.verified && <Check size={13} className="text-blue-500 shrink-0" strokeWidth={3} />}
           </div>
-          {u.username && <p className={`text-[10px] ${mutedClass}`}>@{u.username}</p>}
-          <p className={`text-[10px] ${mutedClass} line-clamp-2 mt-1 min-h-[28px]`}>
-            {u.bio || 'Membro da comunidade Bazar TV.'}
+          <p className={`text-[11px] ${mutedClass} truncate`}>
+            {u.username ? `@${u.username}` : 'Membro Bazar Social'} ·{' '}
+            <span className="tabular-nums">{u.followersCount || 0}</span> seguidores
+          </p>
+          <p className={`text-xs ${mutedClass} line-clamp-2 mt-1.5 min-h-[32px]`}>
+            {u.bio || 'Membro da comunidade Bazar Social.'}
           </p>
         </button>
 
-        <div className="flex items-center gap-2 mt-3">
-          {action}
-        </div>
+        <div className="flex items-center gap-2 mt-3.5">{action}</div>
       </div>
     </article>
   );
 
-  const emptyState = () => (
-    <div className="min-h-[42vh] flex flex-col items-center justify-center text-center px-6">
-      <div className={`w-16 h-16 rounded-3xl flex items-center justify-center ${softClass} mb-4`}>
-        <Users size={30} className="text-red-500" />
-      </div>
-      <h2 className="font-black text-sm">Nada por aqui ainda</h2>
-      <p className={`text-xs ${mutedClass} max-w-sm mt-1`}>
-        {activeTab === 'sugestoes'
-          ? 'Quando houver novas pessoas para conhecer, elas aparecerão aqui.'
-          : activeTab === 'recebidos'
-            ? 'Não tens pedidos de amizade pendentes.'
-            : activeTab === 'enviados'
-              ? 'Não tens pedidos de amizade enviados.'
-              : 'Os teus novos amigos aparecerão aqui.'}
-      </p>
-    </div>
-  );
-
   return (
     <div
-      className={`fixed inset-0 z-[500] ${bgClass} flex flex-col overflow-hidden`}
-      style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      className={`fixed inset-0 z-[500] h-[100dvh] ${bgClass} flex flex-col overflow-hidden`}
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
     >
-      <header className={`shrink-0 border-b ${borderClass} bg-inherit`}>
-        <div className="max-w-6xl mx-auto w-full px-4 pt-4 pb-3">
+      <header
+        className={`shrink-0 border-b ${borderClass} ${
+          isDay ? 'bg-white/95' : 'bg-[#0b0b0d]/95'
+        } backdrop-blur-xl`}
+      >
+        <div className="max-w-6xl mx-auto w-full px-4 pt-3 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <button onClick={onClose} className={`p-2.5 rounded-full ${softClass}`} aria-label="Voltar">
-                <ArrowLeft size={18} />
+              <button
+                type="button"
+                onClick={onClose}
+                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center ${softClass}`}
+                aria-label="Voltar"
+              >
+                <ArrowLeft size={19} />
               </button>
               <div className="min-w-0">
-                <h1 className="text-lg font-black flex items-center gap-2 tracking-tight">
-                  <Users size={19} className="text-red-500" /> Amigos
+                <h1 className="text-lg sm:text-xl font-black flex items-center gap-2 tracking-tight">
+                  <Users size={19} className="text-red-500" /> Amigos & Conexões
                 </h1>
-                <p className={`text-[10px] ${mutedClass}`}>A tua rede social no Bazar TV</p>
+                <p className={`text-xs ${mutedClass} tabular-nums`}>
+                  {counts.friends} amigos · {counts.incoming} recebidos · {counts.outgoing} enviados
+                </p>
               </div>
             </div>
 
             <button
-              onClick={() => { setRefreshing(true); void loadRelationships().finally(() => { void loadSuggestions(true); }); }}
+              type="button"
+              onClick={() => {
+                setRefreshing(true);
+                void loadRelationships().finally(() => void loadSuggestions(true));
+              }}
               disabled={refreshing}
-              className={`w-10 h-10 rounded-full flex items-center justify-center ${softClass} disabled:opacity-50`}
+              className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center ${softClass} disabled:opacity-50`}
               title="Atualizar"
             >
-              <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+              <RefreshCw size={17} className={refreshing ? 'animate-spin' : ''} />
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[
-              ['Amigos', counts.friends],
-              ['Recebidos', counts.incoming],
-              ['Enviados', counts.outgoing],
-              ['Sugestões', counts.suggestions],
-            ].map(([label, value]) => (
-              <div key={label as string} className={`rounded-2xl border px-3 py-2.5 ${cardClass}`}>
-                <p className={`text-[9px] font-bold uppercase tracking-wider ${mutedClass}`}>{label}</p>
-                <p className="text-lg font-black mt-0.5">{value}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className={`mt-3 h-11 rounded-2xl border flex items-center gap-2 px-3 ${cardClass}`}>
+          <div className={`h-11 rounded-2xl border flex items-center gap-2.5 px-3.5 ${cardClass}`}>
             <Search size={17} className={mutedClass} />
             <input
               value={searchText}
-              onChange={e => setSearchText(e.target.value)}
-              placeholder="Pesquisar nome, @username ou perfil..."
-              className="flex-1 bg-transparent text-xs outline-none"
-              onFocus={() => setShowSearchOnly(true)}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Pesquisar por nome, @username ou bio..."
+              className="flex-1 bg-transparent text-xs sm:text-sm outline-none"
             />
             {searchText && (
-              <button onClick={() => setSearchText('')} className={mutedClass} aria-label="Limpar pesquisa">
-                <X size={15} />
+              <button type="button" onClick={() => setSearchText('')} className={mutedClass} aria-label="Limpar">
+                <X size={16} />
               </button>
             )}
           </div>
-        </div>
 
-        <div className={`max-w-6xl mx-auto w-full px-4 pb-3 overflow-x-auto ${showSearchOnly ? 'hidden sm:block' : ''}`}>
-          <div className="flex gap-2 min-w-max">
-            {([
-              ['sugestoes', 'Sugestões'],
-              ['recebidos', `Recebidos${counts.incoming ? ` · ${counts.incoming}` : ''}`],
-              ['enviados', `Enviados${counts.outgoing ? ` · ${counts.outgoing}` : ''}`],
-              ['amigos', `Amigos · ${counts.friends}`],
-            ] as [FriendsTab, string][]).map(([id, label]) => (
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {(
+              [
+                ['sugestoes', `Descobrir · ${counts.suggestions}`],
+                ['recebidos', `Recebidos${counts.incoming ? ` · ${counts.incoming}` : ''}`],
+                ['enviados', `Enviados${counts.outgoing ? ` · ${counts.outgoing}` : ''}`],
+                ['amigos', `Amigos · ${counts.friends}`],
+              ] as [FriendsTab, string][]
+            ).map(([id, label]) => (
               <button
+                type="button"
                 key={id}
-                onClick={() => { setActiveTab(id); setShowSearchOnly(false); }}
-                className={`px-4 py-2 rounded-full text-[11px] font-black whitespace-nowrap transition-all ${
+                onClick={() => setActiveTab(id)}
+                className={`px-4 py-2 min-h-[38px] rounded-full text-xs font-black whitespace-nowrap transition tabular-nums ${
                   activeTab === id
-                    ? 'bg-red-600 text-white shadow-lg shadow-red-600/20'
-                    : `${softClass}${mutedClass}`
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : `${softClass} ${mutedClass}`
                 }`}
               >
                 {label}
@@ -599,53 +637,86 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
               <Loader2 size={24} className="animate-spin text-red-500" />
             </div>
           ) : filtered.length === 0 ? (
-            emptyState()
+            <div className="min-h-[42vh] flex flex-col items-center justify-center text-center px-6">
+              <div className={`w-16 h-16 rounded-3xl flex items-center justify-center ${softClass} mb-4`}>
+                <Users size={28} className="text-red-500" />
+              </div>
+              <h2 className="font-black text-base">Nada por aqui ainda</h2>
+              <p className={`text-xs ${mutedClass} max-w-sm mt-1`}>
+                {activeTab === 'sugestoes'
+                  ? 'Novos membros para adicionar aparecerão aqui.'
+                  : activeTab === 'recebidos'
+                  ? 'Não tens pedidos de amizade pendentes.'
+                  : activeTab === 'enviados'
+                  ? 'Não tens pedidos enviados a aguardar resposta.'
+                  : 'Quando aceitares um pedido, os teus amigos aparecem aqui.'}
+              </p>
+            </div>
           ) : (
             <>
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <p className="text-sm font-black">
-                    {activeTab === 'sugestoes' ? 'Pessoas que podes conhecer' :
-                     activeTab === 'recebidos' ? 'Pedidos recebidos' :
-                     activeTab === 'enviados' ? 'Pedidos enviados' : 'Os teus amigos'}
+                    {activeTab === 'sugestoes'
+                      ? 'Pessoas para conectar'
+                      : activeTab === 'recebidos'
+                      ? 'Pedidos recebidos'
+                      : activeTab === 'enviados'
+                      ? 'A aguardar resposta'
+                      : 'Os teus amigos'}
                   </p>
-                  <p className={`text-[10px] ${mutedClass}`}>{filtered.length} resultados visíveis</p>
+                  <p className={`text-xs ${mutedClass} tabular-nums`}>{filtered.length} perfis</p>
                 </div>
-                {activeTab === 'sugestoes' && <Sparkles size={18} className="text-red-500" />}
+                {activeTab === 'sugestoes' && <Sparkles size={17} className="text-red-500" />}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {filtered.map(u => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {filtered.map((u) => {
                   const busy = busyIds.has(u.id);
 
                   if (activeTab === 'sugestoes') {
-                    return renderUserCard(u,
-                      <button
-                        onClick={() => void handleSendRequest(u.id)}
-                        disabled={busy}
-                        className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[10px] font-black flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        {busy ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
-                        Adicionar amigo
-                      </button>
+                    return renderUserCard(
+                      u,
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleSendRequest(u.id)}
+                          disabled={busy}
+                          className="flex-1 min-h-[40px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          {busy ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
+                          Adicionar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openFullProfile(u.id)}
+                          className={`px-3 min-h-[40px] rounded-xl ${softClass} text-xs font-bold`}
+                          title="Abrir perfil"
+                        >
+                          <ArrowUpRight size={15} />
+                        </button>
+                      </>
                     );
                   }
 
                   if (activeTab === 'recebidos') {
-                    return renderUserCard(u,
+                    return renderUserCard(
+                      u,
                       <>
                         <button
+                          type="button"
                           onClick={() => void handleAcceptRequest(u.id)}
                           disabled={busy}
-                          className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-[10px] font-black flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="flex-1 min-h-[40px] rounded-xl bg-red-600 text-white text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           {busy ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
                           Aceitar
                         </button>
                         <button
+                          type="button"
                           onClick={() => void handleDeclineRequest(u.id)}
                           disabled={busy}
-                          className={`px-3 py-2.5 rounded-xl ${softClass} ${mutedClass}`}
+                          className={`px-3.5 min-h-[40px] rounded-xl ${softClass} ${mutedClass}`}
                           title="Recusar"
                         >
                           <UserX size={15} />
@@ -655,11 +726,13 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
                   }
 
                   if (activeTab === 'enviados') {
-                    return renderUserCard(u,
+                    return renderUserCard(
+                      u,
                       <button
+                        type="button"
                         onClick={() => void handleCancelRequest(u.id)}
                         disabled={busy}
-                        className={`flex-1 py-2.5 rounded-xl ${softClass} text-[10px] font-black flex items-center justify-center gap-1.5 disabled:opacity-50`}
+                        className={`flex-1 min-h-[40px] rounded-xl ${softClass} text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-50`}
                       >
                         {busy ? <Loader2 size={14} className="animate-spin" /> : <Clock size={14} />}
                         Cancelar pedido
@@ -667,10 +740,26 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
                     );
                   }
 
-                  return renderUserCard(u,
-                    <div className="flex-1 py-2.5 rounded-xl bg-green-500/10 text-green-500 text-[10px] font-black flex items-center justify-center gap-1.5">
-                      <UserCheck size={14} /> Amigos
-                    </div>
+                  return renderUserCard(
+                    u,
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openFullProfile(u.id)}
+                        className="flex-1 min-h-[40px] rounded-xl bg-emerald-500/12 text-emerald-500 text-xs font-black flex items-center justify-center gap-1.5"
+                      >
+                        <UserCheck size={14} /> Ver perfil
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleUnfriend(u.id)}
+                        disabled={busy}
+                        className={`px-3.5 min-h-[40px] rounded-xl ${softClass} ${mutedClass}`}
+                        title="Remover amigo"
+                      >
+                        <UserX size={15} />
+                      </button>
+                    </>
                   );
                 })}
               </div>
@@ -678,9 +767,10 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
               {activeTab === 'sugestoes' && hasMoreSuggestions && !searchText.trim() && (
                 <div className="flex justify-center mt-6">
                   <button
+                    type="button"
                     onClick={() => void loadSuggestions(false)}
                     disabled={loadingMore}
-                    className={`px-5 py-2.5 rounded-full border ${borderClass} ${softClass} text-xs font-black flex items-center gap-2 disabled:opacity-50`}
+                    className={`px-5 py-2.5 min-h-[44px] rounded-full border ${borderClass} ${softClass} text-xs font-black flex items-center gap-2 disabled:opacity-50`}
                   >
                     {loadingMore ? <Loader2 size={15} className="animate-spin" /> : <ChevronRight size={15} />}
                     Carregar mais pessoas
@@ -692,14 +782,17 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
         </div>
       </main>
 
+      {/* PERFIL RÁPIDO EM ECRÃ INTEIRO */}
       {selectedUser && (
-        <div className="fixed inset-0 z-[900] bg-black flex flex-col text-white">
+        <div className="fixed inset-0 z-[900] h-[100dvh] bg-[#08080a] flex flex-col text-white">
           <div className="relative flex-1 overflow-y-auto">
-            <div className="h-48 sm:h-64 bg-gradient-to-br from-red-600/70 via-purple-700/50 to-blue-700/50" />
+            <div className="h-44 sm:h-60 bg-gradient-to-br from-red-600/60 via-zinc-900 to-black" />
             <button
+              type="button"
               onClick={() => setSelectedUser(null)}
-              className="absolute top-4 left-4 p-3 rounded-full bg-black/50 text-white backdrop-blur-md"
-              aria-label="Fechar perfil"
+              className="absolute top-4 left-4 min-w-[44px] min-h-[44px] rounded-full bg-black/55 text-white backdrop-blur-md flex items-center justify-center"
+              style={{ top: 'max(env(safe-area-inset-top), 16px)' }}
+              aria-label="Fechar"
             >
               <ArrowLeft size={19} />
             </button>
@@ -707,55 +800,75 @@ export const FriendsPage: React.FC<FriendsPageProps> = ({ isOpen, onClose, onSho
             <div className="max-w-2xl mx-auto px-5 pb-10 -mt-14 relative">
               <img
                 src={selectedUser.profileImage || avatarFallback(selectedUser.name)}
-                alt=""
-                className="w-28 h-28 rounded-full object-cover border-4 border-black shadow-2xl"
+                alt={selectedUser.name || 'Utilizador'}
+                referrerPolicy="no-referrer"
+                className="w-28 h-28 rounded-full object-cover border-4 border-[#08080a] shadow-2xl"
               />
-              <div className="mt-4 flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-2xl font-black">{selectedUser.name || 'Utilizador'}</h2>
-                    {selectedUser.verified && <Check size={18} className="text-blue-400" strokeWidth={3} />}
-                  </div>
-                  {selectedUser.username && <p className="text-sm text-white/55">@{selectedUser.username}</p>}
+              <div className="mt-4">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-2xl font-black">{selectedUser.name || 'Utilizador'}</h2>
+                  {selectedUser.verified && <Check size={18} className="text-blue-400" strokeWidth={3} />}
                 </div>
-                <UserRound size={22} className="text-white/50" />
+                {selectedUser.username && <p className="text-sm text-white/60">@{selectedUser.username}</p>}
               </div>
 
-              <p className="mt-5 text-sm text-white/75 leading-relaxed">
-                {selectedUser.bio || 'Membro da comunidade Bazar TV.'}
+              <p className="mt-4 text-sm text-white/80 leading-relaxed">
+                {selectedUser.bio || 'Membro da comunidade Bazar Social.'}
               </p>
 
               <div className="grid grid-cols-2 gap-3 mt-6">
-                <div className="rounded-2xl bg-white/10 border border-white/10 p-4">
-                  <p className="text-[9px] uppercase font-bold text-white/45">Seguidores</p>
-                  <p className="text-xl font-black mt-1">{selectedUser.followersCount || 0}</p>
+                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+                  <p className="text-[11px] uppercase font-bold text-white/50">Seguidores</p>
+                  <p className="text-xl font-black tabular-nums mt-1">{selectedUser.followersCount || 0}</p>
                 </div>
-                <div className="rounded-2xl bg-white/10 border border-white/10 p-4">
-                  <p className="text-[9px] uppercase font-bold text-white/45">Estado</p>
-                  <p className="text-sm font-black mt-2">
-                    {myFriendIds.includes(selectedUser.id) ? 'Amigo' : outgoingIds.includes(selectedUser.id) ? 'Pedido enviado' : 'Não conectado'}
-                  </p>
+                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+                  <p className="text-[11px] uppercase font-bold text-white/50">Relação</p>
+                  <p className="text-sm font-black mt-2">{getRelationLabel(selectedUser.id)}</p>
                 </div>
               </div>
 
-              <div className="mt-6 flex gap-2">
+              <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
                 {myFriendIds.includes(selectedUser.id) ? (
-                  <div className="flex-1 py-3 rounded-full bg-green-500 text-white text-xs font-black flex items-center justify-center gap-2">
-                    <UserCheck size={16} /> Já são amigos
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleUnfriend(selectedUser.id)}
+                    className="flex-1 min-h-[46px] rounded-full bg-white/10 hover:bg-white/15 text-white text-xs font-black flex items-center justify-center gap-2"
+                  >
+                    <UserX size={16} /> Remover amizade
+                  </button>
                 ) : outgoingIds.includes(selectedUser.id) ? (
-                  <button onClick={() => void handleCancelRequest(selectedUser.id)} className="flex-1 py-3 rounded-full bg-white text-black text-xs font-black flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelRequest(selectedUser.id)}
+                    className="flex-1 min-h-[46px] rounded-full bg-white text-black text-xs font-black flex items-center justify-center gap-2"
+                  >
                     <Clock size={16} /> Cancelar pedido
                   </button>
                 ) : incomingIds.includes(selectedUser.id) ? (
-                  <button onClick={() => void handleAcceptRequest(selectedUser.id)} className="flex-1 py-3 rounded-full bg-red-600 text-white text-xs font-black flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleAcceptRequest(selectedUser.id)}
+                    className="flex-1 min-h-[46px] rounded-full bg-red-600 text-white text-xs font-black flex items-center justify-center gap-2"
+                  >
                     <UserCheck size={16} /> Aceitar pedido
                   </button>
                 ) : (
-                  <button onClick={() => void handleSendRequest(selectedUser.id)} className="flex-1 py-3 rounded-full bg-red-600 text-white text-xs font-black flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendRequest(selectedUser.id)}
+                    className="flex-1 min-h-[46px] rounded-full bg-red-600 text-white text-xs font-black flex items-center justify-center gap-2"
+                  >
                     <UserPlus size={16} /> Adicionar amigo
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => openFullProfile(selectedUser.id)}
+                  className="flex-1 min-h-[46px] rounded-full border border-white/20 text-white text-xs font-black flex items-center justify-center gap-2 hover:bg-white/10"
+                >
+                  Abrir perfil completo <ArrowUpRight size={16} />
+                </button>
               </div>
             </div>
           </div>

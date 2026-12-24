@@ -177,6 +177,7 @@ export const AdminDashboardV7 = () => {
   // REGISTO AUTOMÁTICO DE PRESENÇA ADMIN NO FIRESTORE
   useEffect(() => {
     let presenceDocRef: any = null;
+    let presencePermissionWarned = false;
     const registerPresence = async () => {
       const currentUser = auth.currentUser;
       const guestId = localStorage.getItem('bazar_guest_id') || `guest_${Math.random().toString(36).substring(2, 9)}`;
@@ -185,7 +186,7 @@ export const AdminDashboardV7 = () => {
       }
       
       const sessionId = currentUser ? currentUser.uid : guestId;
-      presenceDocRef = doc(db, 'social_active_sessions', sessionId);
+      presenceDocRef = doc(db, 'active_sessions', sessionId);
 
       try {
         await setDoc(presenceDocRef, {
@@ -199,7 +200,14 @@ export const AdminDashboardV7 = () => {
           pathName: window.location.pathname || '/admin'
         }, { merge: true });
       } catch (err: any) {
-        console.error('Erro ao registar presença admin:', err);
+        if (err?.code === 'permission-denied') {
+          if (!presencePermissionWarned) {
+            presencePermissionWarned = true;
+            addSystemLog('WARN', 'Presença admin em modo apenas-leitura (permissões Firestore pendentes).');
+          }
+        } else {
+          console.warn('Aviso ao registar presença admin:', err?.message || err);
+        }
       }
     };
 
@@ -212,7 +220,7 @@ export const AdminDashboardV7 = () => {
         deleteDoc(presenceDocRef).catch(() => {});
       }
     };
-  }, []);
+  }, [addSystemLog]);
 
   // SINCRONIZAÇÃO EM TEMPO REAL DAS MÉTRICAS DO FIRESTORE
   const syncGlobalCounts = useCallback(async () => {
@@ -244,12 +252,18 @@ export const AdminDashboardV7 = () => {
     if (!isLive) return;
     const start = performance.now();
     try {
-      await getDocs(query(collection(db, "social_active_sessions"), limit(1)));
+      await getDocs(query(collection(db, "active_sessions"), limit(1)));
       const end = performance.now();
       setDbLatency(Math.round(end - start));
-    } catch {
-      setDbLatency(999);
-      setNodeStatus('critical');
+      setNodeStatus('stable');
+    } catch (err: any) {
+      if (err?.code === 'permission-denied') {
+        const end = performance.now();
+        setDbLatency(Math.round(end - start));
+      } else {
+        setDbLatency(999);
+        setNodeStatus('critical');
+      }
     }
   }, [isLive]);
 
@@ -340,13 +354,29 @@ export const AdminDashboardV7 = () => {
     const q2 = query(collection(db, "social_active_sessions"), limit(100));
 
     const unsub1 = onSnapshot(q1, (snapshot) => {
+      for (const k of Array.from(rawMap.keys())) {
+        if (k.startsWith('act_')) rawMap.delete(k);
+      }
       snapshot.docs.forEach(d => rawMap.set(`act_${d.id}`, { id: d.id, _collectionSource: 'active_sessions', ...d.data() }));
       processCombined();
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        addSystemLog('WARN', `Stream active_sessions indisponível: ${err.message}`);
+      }
     });
 
     const unsub2 = onSnapshot(q2, (snapshot) => {
+      for (const k of Array.from(rawMap.keys())) {
+        if (k.startsWith('soc_')) rawMap.delete(k);
+      }
       snapshot.docs.forEach(d => rawMap.set(`soc_${d.id}`, { id: d.id, _collectionSource: 'social_active_sessions', ...d.data() }));
       processCombined();
+    }, (err) => {
+      if (err.code === 'permission-denied') {
+        addSystemLog('WARN', 'Coleção social_active_sessions restrita nas regras ativas — a usar active_sessions.');
+      } else {
+        addSystemLog('WARN', `Stream social_active_sessions indisponível: ${err.message}`);
+      }
     });
 
     const countInterval = setInterval(syncGlobalCounts, 30000);
@@ -425,7 +455,8 @@ export const AdminDashboardV7 = () => {
   const handleKillSession = async (session: SessionData) => {
     if (!window.confirm(`ATENÇÃO: Deseja realmente expulsar a sessão do utilizador "${session.title}" na rota ${session.pathName}?`)) return;
     
-    setIsKilling(session.id);
+    const sessionKey = `${session.collectionSource}_${session.id}`;
+    setIsKilling(sessionKey);
     addSystemLog('ACTION', `A expulsar sessão ${session.id}...`);
     try {
       await deleteDoc(doc(db, session.collectionSource, session.id));
@@ -700,11 +731,11 @@ export const AdminDashboardV7 = () => {
                   
                   <div className="mt-2 text-[10px] text-zinc-400 font-mono space-y-1">
                     {group.sessions.map((s, idx) => (
-                      <div key={s.id || idx} className="flex justify-between items-center bg-black/20 p-1.5 rounded-lg">
+                      <div key={`${s.collectionSource}_${s.id}_${idx}`} className="flex justify-between items-center bg-black/20 p-1.5 rounded-lg">
                         <span className="truncate">📱 {s.deviceType} • {s.pathName}</span>
                         <button 
                           onClick={(e) => { e.stopPropagation(); handleKillSession(s); }}
-                          disabled={isKilling === s.id}
+                          disabled={isKilling === `${s.collectionSource}_${s.id}`}
                           className="px-2 py-0.5 rounded bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white font-bold text-[9px] shrink-0"
                         >
                           Expulsar
@@ -792,8 +823,8 @@ export const AdminDashboardV7 = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {activeSessionsList
                   .filter(s => matchRoute(s.pathName, selectedRouteForInspect.routeKey))
-                  .map((session) => (
-                    <div key={session.id} className="p-5 rounded-3xl bg-zinc-900 border border-zinc-800 space-y-3">
+                  .map((session, sIdx) => (
+                    <div key={`${session.collectionSource}_${session.id}_${sIdx}`} className="p-5 rounded-3xl bg-zinc-900 border border-zinc-800 space-y-3">
                       <div className="flex justify-between items-start">
                         <div>
                           <p className="font-bold text-sm text-white">{session.title}</p>
@@ -862,7 +893,7 @@ export const AdminDashboardV7 = () => {
                   <div className="mt-4 space-y-2 border-t border-zinc-800 pt-3">
                     <p className="text-[10px] font-bold text-zinc-500 uppercase">Sessões Ativas deste Utilizador:</p>
                     {group.sessions.map((s, idx) => (
-                      <div key={s.id || idx} className="p-2 rounded-xl bg-black/40 border border-zinc-800 flex items-center justify-between text-xs">
+                      <div key={`${s.collectionSource}_${s.id}_${idx}`} className="p-2 rounded-xl bg-black/40 border border-zinc-800 flex items-center justify-between text-xs">
                         <div>
                           <p className="font-bold text-white text-[11px]">{s.deviceType} • {s.pathName}</p>
                           <p className="text-[9px] text-zinc-500">{s.timestamp.toLocaleTimeString()}</p>

@@ -29,6 +29,11 @@ const Payments = () => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Payment[];
       setPayments(data);
       setLoading(false);
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir pagamentos:', err.message);
+      }
+      setLoading(false);
     });
     return () => unsubscribe();
   }, []);

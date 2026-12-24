@@ -10,7 +10,7 @@ export default function UserLayout() {
   const hideBottomNav = location.pathname.startsWith('/admin');
 
   return (
-    <div className="min-h-screen bg-[#141414] text-white font-sans selection:bg-red-600 selection:text-white overflow-x-hidden">
+    <div className="min-h-screen bg-[#141414] text-white font-sans selection:bg-red-600 selection:text-white overflow-x-clip">
       
       {/* 1. Navbar Superior (Pesquisa, Amigos, Grupos, Notificações) */}
       <Navbar />

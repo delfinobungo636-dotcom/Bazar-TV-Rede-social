@@ -1,10 +1,18 @@
-import React from 'react'
-import ReactDOM from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom' // ISTO É O QUE FALTA
-import App from './App'
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
+import { registerSW } from 'virtual:pwa-register';
+import App from './App';
 import './styles/index.css';
-// Importa o teu AuthProvider (confirma se o caminho está certo no teu PC)
-import { AuthProvider } from './shared/context/AuthContext' 
+import { AuthProvider } from './shared/context/AuthContext';
+
+// Regista o Service Worker PWA para atualizações automáticas e suporte offline
+registerSW({
+  immediate: true,
+  onRegisterError(error) {
+    console.warn('Registo PWA ignorado neste ambiente:', error);
+  },
+});
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -13,5 +21,5 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <App />
       </AuthProvider>
     </BrowserRouter>
-  </React.StrictMode>,
-)
+  </React.StrictMode>
+);

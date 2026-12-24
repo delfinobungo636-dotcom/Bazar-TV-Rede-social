@@ -140,7 +140,7 @@ export default function SearchPage() {
         <div className={`text-center py-20 ${mutedClass} space-y-2`}>
           <Search size={40} className="mx-auto opacity-30 mb-3" />
           <p className="text-sm font-bold">Começa a escrever para pesquisar</p>
-          <p className="text-xs">Encontra criadores, páginas oficiais e cortes da Bazar TV.</p>
+          <p className="text-xs">Encontra criadores, comunidades e cortes da Bazar Social.</p>
         </div>
       ) : (
         <div className="space-y-8">

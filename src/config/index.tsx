@@ -1,17 +1,17 @@
-// config/index.tsx — Atualizado para Ecossistema Social Bazar TV
+// config/index.tsx — Ecossistema Bazar Social
 export const APP_CONFIG = {
-  name: 'Bazar TV',
-  description: 'O ecossistema social de cortes, lives e comunidade de Angola',
+  name: 'Bazar Social',
+  description: 'O ecossistema social de cortes, stories, lives e comunidade de Angola',
   region: 'AO',
-  version: '6.0.0-social',
+  version: '6.5.0-social',
   contact: {
     whatsapp: 'https://wa.me/244928420341',
-    email: 'geral@bazartv-ao.com',
-    support: 'suporte@bazartv-ao.com',
+    email: 'geral@bazarsocial.ao',
+    support: 'suporte@bazarsocial.ao',
   },
   socialHandles: {
-    instagram: '@bazartv.ao',
-    facebook: 'Bazar TV',
+    instagram: '@bazarsocial.ao',
+    facebook: 'Bazar Social',
   },
   features: {
     clipsEnabled: true,

@@ -1,0 +1,17 @@
+# ==============================================================================
+# CLOUDFLARE WRANGLER — SECRETS LOCAIS (.dev.vars.example)
+# ==============================================================================
+# Copia este ficheiro para ".dev.vars" para correr "npx wrangler dev" localmente.
+# O ficheiro ".dev.vars" está no .gitignore e NUNCA sobe para o GitHub.
+# Em produção, configura via:
+#   npx wrangler secret put UPSTASH_REDIS_REST_URL
+#   npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
+# ==============================================================================
+
+UPSTASH_REDIS_REST_URL="https://YOUR-DB.upstash.io"
+UPSTASH_REDIS_REST_TOKEN=""
+ALLOWED_ORIGIN="*"
+CLOUDFLARE_R2_BUCKET="bazar-social-media"
+CLOUDFLARE_R2_ACCESS_KEY_ID=""
+CLOUDFLARE_R2_SECRET_ACCESS_KEY=""
+GEMINI_API_KEY=""

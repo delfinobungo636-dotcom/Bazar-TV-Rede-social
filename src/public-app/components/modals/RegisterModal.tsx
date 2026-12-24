@@ -3,6 +3,7 @@ import { X, Loader2, AlertCircle, Eye, EyeOff, CheckCircle2 } from 'lucide-react
 import { auth, db } from '../../../shared/services/firebase';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
+import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
 interface RegisterModalProps {
   isOpen: boolean;
@@ -152,9 +153,9 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }: RegisterModalProps)
       </button>
 
       <div className="w-full max-w-sm mx-auto space-y-6">
-        <div className="text-center">
-          <h2 className="text-2xl md:text-3xl font-black tracking-tight text-red-600">BAZAR TV</h2>
-          <p className={`text-xs mt-1 ${labelTextClass}`}>Cria a tua conta grátis no ecossistema</p>
+        <div className="text-center flex flex-col items-center">
+          <BazarSocialLogo variant={isDay ? 'light' : 'dark'} size="lg" />
+          <p className={`text-xs mt-2 ${labelTextClass}`}>Cria a tua conta grátis na Bazar Social</p>
         </div>
 
         {error && (

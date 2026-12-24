@@ -59,7 +59,7 @@ export const MyGroupsList: React.FC<MyGroupsListProps> = ({
             </div>
           </div>
           <div className="p-3 space-y-3">
-            <p className={`text-[10px] ${muted} line-clamp-2 min-h-[30px]`}>{group.description || 'O teu grupo no Bazar TV.'}</p>
+            <p className={`text-[10px] ${muted} line-clamp-2 min-h-[30px]`}>{group.description || 'O teu grupo no Bazar Social.'}</p>
             <button onClick={() => onOpenGroup(group)} className="w-full py-2.5 rounded-xl bg-red-600 text-white text-[10px] font-black flex items-center justify-center gap-1.5">
               <MessageCircle size={14} /> Abrir Conversa
             </button>

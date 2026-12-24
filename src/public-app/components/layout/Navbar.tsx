@@ -1,53 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { LayoutDashboard, LogIn, Download } from 'lucide-react';
+import { LayoutDashboard, LogIn } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../modules/auth/auth.hooks';
+import PWAInstallButton from '../../../shared/components/PWAInstallButton';
+import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
 // ==========================================
-// 1. COMPONENTE PWA INLINE (Sem erros de ficheiros em falta!)
-// ==========================================
-const InstallPWAButton = ({ isScrolled, isDay }: { isScrolled: boolean, isDay: boolean }) => {
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-
-  useEffect(() => {
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-  }, []);
-
-  const handleInstallClick = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setDeferredPrompt(null);
-    }
-  };
-
-  // Se o navegador não suportar instalação ou já estiver instalado, o botão esconde-se
-  if (!deferredPrompt) return null;
-
-  const buttonStyle = isScrolled && isDay 
-    ? 'text-zinc-800 hover:bg-zinc-100 bg-black/5' 
-    : 'text-white hover:bg-white/10 bg-white/10';
-
-  return (
-    <button
-      onClick={handleInstallClick}
-      className={`flex items-center gap-1.5 px-3 py-1.5 md:px-4 md:py-2 rounded-full font-bold transition-all text-[11px] md:text-sm backdrop-blur-md whitespace-nowrap ${buttonStyle}`}
-      title="Instalar Bazar TV"
-    >
-      <Download size={14} />
-      <span className="hidden sm:inline">Instalar</span>
-    </button>
-  );
-};
-
-// ==========================================
-// 2. HOOK AUTOMÁTICO DIA/NOITE
+// 1. HOOK AUTOMÁTICO DIA/NOITE
 // ==========================================
 const useTimeBasedTheme = (): boolean => {
   const [isDayTime, setIsDayTime] = useState<boolean>(true);
@@ -64,7 +23,7 @@ const useTimeBasedTheme = (): boolean => {
 };
 
 // ==========================================
-// 3. NAVBAR PRINCIPAL
+// 2. NAVBAR PRINCIPAL
 // ==========================================
 interface NavbarProps {
   onOpenLogin: () => void;
@@ -91,32 +50,30 @@ const Navbar = ({ onOpenLogin, onOpenPlans }: NavbarProps) => {
     ? (isDay ? 'bg-white shadow-md border-b border-zinc-200' : 'bg-[#141414] shadow-xl border-b border-white/5') 
     : 'bg-transparent';
 
-  const textColor = isScrolled && isDay ? 'text-zinc-900' : 'text-white';
   const mutedTextColor = isScrolled && isDay ? 'text-zinc-600 hover:text-red-600' : 'text-white hover:text-red-500';
 
   return (
     <nav
       className={`fixed top-0 left-0 w-full z-50 transition-all duration-300 pointer-events-none ${navBackground}`}
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div className="w-full h-16 md:h-20 px-3 md:px-4 flex items-center justify-between max-w-7xl mx-auto">
 
         {/* LOGO (Esquerda) */}
-        <div
-          className="flex items-center gap-1 cursor-pointer select-none pointer-events-auto pl-1 md:pl-2"
+        <button
+          type="button"
+          className="flex items-center cursor-pointer select-none pointer-events-auto pl-1 md:pl-2 active:scale-95 transition-transform"
           onClick={() => navigate('/')}
+          aria-label="Bazar Social"
         >
-          <h1 className="text-red-600 text-2xl md:text-3xl font-black tracking-tighter hover:scale-105 transition-transform">
-            BAZAR<span className={textColor}>TV</span>
-          </h1>
-        </div>
+          <BazarSocialLogo variant={isScrolled && isDay ? 'light' : 'dark'} size="md" />
+        </button>
 
         {/* BOTÕES (Direita) */}
         <div className="flex items-center gap-2 md:gap-4 pointer-events-auto pr-1 md:pr-2">
 
-          {/* 1. Botão PWA (Embutido sem erros de importação) */}
-          <div className="hidden sm:block">
-            <InstallPWAButton isScrolled={isScrolled} isDay={isDay} />
-          </div>
+          {/* 1. Seta discreta de download apenas na 1ª visita (quem ainda não baixou a app) */}
+          <PWAInstallButton firstVisitOnly={true} />
 
           {/* 2. Botão de Criar Conta (Corrigido com whitespace-nowrap para não quebrar linha) */}
           <button

@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { LayoutDashboard, Users, Settings, LogOut, Activity, DollarSign, Bot, Film, ShieldCheck, Tv, Sun, Moon } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Users, Settings, LogOut, Activity, DollarSign, Bot, Film, ShieldCheck, Tv, Sun, Moon, Loader2 } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../../shared/services/firebase';
+import { useAuthContext } from '../../shared/context/AuthContext';
+import BazarSocialLogo from '../../shared/components/BazarSocialLogo';
 
 interface AdminSidebarProps {
   isOpen: boolean;
@@ -10,18 +12,30 @@ interface AdminSidebarProps {
 
 const AdminSidebar = ({ isOpen, setIsOpen }: AdminSidebarProps) => {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { logout } = useAuthContext();
 
   // Hook nativo para gerir Dia/Noite diretamente na Sidebar
   const [localLight, setLocalLight] = useState<boolean>(() => {
     const h = new Date().getHours();
     return h >= 6 && h < 18;
   });
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const l = localLight;
 
-  const handleLogout = async () => {
-    if (window.confirm("SEGURANÇA: Tem a certeza que deseja terminar a sessão administrativa?")) {
-      await auth.signOut();
-      window.location.href = '/';
+  const handleConfirmLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      await auth.signOut().catch(() => {});
+    } finally {
+      setIsOpen(false);
+      setConfirmingLogout(false);
+      setIsLoggingOut(false);
+      navigate('/', { replace: true });
     }
   };
 
@@ -43,14 +57,10 @@ const AdminSidebar = ({ isOpen, setIsOpen }: AdminSidebarProps) => {
       ${l ? 'bg-[#f4f1ea] border-stone-300' : 'bg-[#050505] border-zinc-900'}
     `}>
       
-      {/* Header da Sidebar */}
-      <div className="p-8 pb-4 flex-shrink-0">
-        <h2 className={`text-2xl font-black italic tracking-tighter ${l ? 'text-stone-900' : 'text-white'}`}>
-          BAZAR <span className="text-blue-500">STUDIO</span>
-        </h2>
-        <p className={`text-[9px] font-mono font-bold uppercase tracking-widest mt-1 flex items-center gap-2 ${l ? 'text-stone-500' : 'text-zinc-600'}`}>
-          <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-          Rede Social Ativa
+      <div className="p-7 pb-4 flex-shrink-0">
+        <BazarSocialLogo variant={l ? 'light' : 'dark'} size="sm" />
+        <p className={`text-[11px] font-medium tracking-wide mt-2 ${l ? 'text-stone-500' : 'text-zinc-500'}`}>
+          Administração · Bazar Social
         </p>
       </div>
 
@@ -93,13 +103,27 @@ const AdminSidebar = ({ isOpen, setIsOpen }: AdminSidebarProps) => {
           </Link>
         </div>
 
-        {/* Bloco do Sistema (Fica sempre empurrado para o fundo de forma nativa e alinhada) */}
+        {/* Bloco do Sistema */}
         <div className="mt-auto pt-8 pb-6">
-          <div className={`h-px w-full mb-6 ${l ? 'bg-stone-300' : 'bg-zinc-900'}`} />
+          <div className={`h-px w-full mb-5 ${l ? 'bg-stone-300' : 'bg-zinc-900'}`} />
+
+          <Link
+            to="/clips"
+            onClick={() => setIsOpen(false)}
+            className={`w-full flex items-center gap-4 px-4 py-3.5 mb-1 rounded-2xl transition-all duration-300 font-bold text-xs uppercase tracking-widest border ${
+              l
+                ? 'text-stone-800 bg-stone-200/70 border-stone-300 hover:bg-stone-200'
+                : 'text-white bg-white/5 border-white/10 hover:bg-white/10'
+            }`}
+          >
+            <Film size={18} className="text-red-500" />
+            <span>Abrir Feed Social</span>
+          </Link>
           
-          <button 
+          <button
+            type="button"
             onClick={() => setLocalLight(!l)}
-            className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-all duration-300 font-bold text-xs uppercase tracking-widest border border-transparent ${
+            className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-all duration-300 font-bold text-xs uppercase tracking-widest border border-transparent cursor-pointer active:scale-[0.98] ${
               l ? 'text-stone-600 hover:bg-stone-200 hover:text-stone-900' : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-200'
             }`}
           >
@@ -107,15 +131,62 @@ const AdminSidebar = ({ isOpen, setIsOpen }: AdminSidebarProps) => {
             <span>{l ? 'Modo Dia' : 'Modo Escuro'}</span>
           </button>
 
-          <button 
-            onClick={handleLogout}
-            className={`w-full flex items-center gap-4 px-4 py-3.5 mt-1 rounded-2xl transition-all duration-300 font-bold text-xs uppercase tracking-widest border border-transparent ${
-              l ? 'text-red-600 hover:bg-red-100 hover:text-red-700' : 'text-red-500 hover:bg-red-500/10 hover:text-red-400'
-            }`}
-          >
-            <LogOut size={18} />
-            <span>Encerrar Sessão</span>
-          </button>
+          {!confirmingLogout ? (
+            <button
+              type="button"
+              onClick={() => setConfirmingLogout(true)}
+              className={`group w-full flex items-center gap-4 px-4 py-3.5 mt-2 rounded-2xl transition-all duration-200 font-bold text-xs uppercase tracking-widest border cursor-pointer active:scale-[0.98] ${
+                l
+                  ? 'text-red-600 bg-red-50 border-red-200 hover:bg-red-600 hover:text-white hover:border-red-600 shadow-sm'
+                  : 'text-red-400 bg-red-500/10 border-red-500/25 hover:bg-red-600 hover:text-white hover:border-red-500 shadow-[0_0_16px_rgba(239,68,68,0.12)]'
+              }`}
+            >
+              <LogOut size={18} className="transition-transform duration-200 group-hover:-translate-x-0.5" />
+              <span>Encerrar Sessão</span>
+            </button>
+          ) : (
+            <div
+              className={`mt-2 p-3.5 rounded-2xl border transition-all duration-200 ${
+                l ? 'bg-red-50 border-red-200' : 'bg-red-950/40 border-red-500/30'
+              }`}
+            >
+              <p className={`text-[11px] font-bold mb-3 leading-snug ${l ? 'text-red-900' : 'text-red-200'}`}>
+                Terminar sessão e voltar à página inicial?
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isLoggingOut}
+                  onClick={handleConfirmLogout}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-[11px] uppercase tracking-wider transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+                >
+                  {isLoggingOut ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>A sair...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogOut size={14} />
+                      <span>Sair</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoggingOut}
+                  onClick={() => setConfirmingLogout(false)}
+                  className={`py-2.5 px-3 rounded-xl font-bold text-[11px] uppercase tracking-wider transition-all active:scale-95 cursor-pointer disabled:opacity-50 ${
+                    l
+                      ? 'bg-stone-200 text-stone-700 hover:bg-stone-300'
+                      : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  }`}
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
       </nav>

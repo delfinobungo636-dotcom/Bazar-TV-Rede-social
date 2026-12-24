@@ -4,8 +4,7 @@ import { db } from '../../../shared/services/firebase';
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const GEMINI_API_KEY = "AIzaSyBtu5ljLfDw1ZA464NmW9dZ042xuXHvWvc"; 
-const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || "";
 
 const StudioAI = () => {
   // --- TEMA (DIA/NOITE) ---
@@ -32,10 +31,14 @@ const StudioAI = () => {
 
   const handleAIGenerate = async () => {
     if (!clipData.title) return alert("Escreva primeiro o tema ou título do corte!");
+    if (!GEMINI_API_KEY) {
+      return alert("Configure VITE_GEMINI_API_KEY no ficheiro .env para usar o gerador de legendas IA.");
+    }
     
     setAiGenerating(true);
     
     try {
+      const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
       const prompt = `
         Aja como um gestor de tráfego pago, criador de conteúdo e especialista em Reels/TikTok virais em Angola.

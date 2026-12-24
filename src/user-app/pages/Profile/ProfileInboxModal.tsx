@@ -233,8 +233,14 @@ export const ProfileInboxModal: React.FC<any> = ({
 
     const qSender = query(collection(db, 'messages'), where('senderId', '==', myUid));
     const qReceiver = query(collection(db, 'messages'), where('receiverId', '==', myUid));
-    const unsubscribeSender = onSnapshot(qSender, (snap) => processMessages(snap.docs));
-    const unsubscribeReceiver = onSnapshot(qReceiver, (snap) => processMessages(snap.docs));
+    const handleInboxSnapshotError = (err: { code?: string; message?: string }) => {
+      if (err?.code !== 'permission-denied') {
+        console.warn('Erro ao sincronizar mensagens:', err?.message);
+      }
+      setLoading(false);
+    };
+    const unsubscribeSender = onSnapshot(qSender, (snap) => processMessages(snap.docs), handleInboxSnapshotError);
+    const unsubscribeReceiver = onSnapshot(qReceiver, (snap) => processMessages(snap.docs), handleInboxSnapshotError);
 
     return () => { unsubscribeSender(); unsubscribeReceiver(); };
   }, [isOpen, myUid, initialTargetUserId]);
@@ -738,7 +744,7 @@ export const ProfileInboxModal: React.FC<any> = ({
               <div className="flex flex-col items-center justify-center py-8 mb-6 mt-4">
                  <SmartAvatar src={partnerAvatarFinal} name={partnerNameFinal} className="w-28 h-28 text-3xl mb-4 shadow-lg border border-gray-100 dark:border-zinc-800" />
                  <h2 className="text-xl font-bold">{partnerNameFinal}</h2>
-                 <p className="text-sm text-gray-500 mt-1">Bazar TV Network • Conectados</p>
+                 <p className="text-sm text-gray-500 mt-1">Bazar Social • Conectados</p>
                  <div className="flex gap-3 mt-4">
                    <button onClick={() => setView('profile')} className="px-4 py-2 bg-gray-100 dark:bg-zinc-900 rounded-full text-xs font-semibold">Perfil</button>
                    <button onClick={() => { setPendingDeletePartnerId(selectedPartnerId); setShowDeleteConfirm(true); }} className="px-4 py-2 bg-red-500/10 text-red-500 rounded-full text-xs font-semibold">Apagar Conversa</button>
@@ -921,7 +927,7 @@ export const ProfileInboxModal: React.FC<any> = ({
 
         {view === 'settings_help' && (
           <div className="overflow-y-auto flex-1 h-full bg-white dark:bg-[#121212] p-6 text-sm text-gray-500 space-y-3">
-             <p className="font-bold text-black dark:text-white">Bazar TV Network v3.5</p>
+             <p className="font-bold text-black dark:text-white">Bazar Social Network v4.0</p>
              <p>Sistema de Comunicação descentralizado WebRTC & Firebase.</p>
           </div>
         )}
@@ -930,7 +936,7 @@ export const ProfileInboxModal: React.FC<any> = ({
           <div className="overflow-y-auto flex-1 h-full bg-gray-50 dark:bg-black p-6 flex flex-col items-center">
              <SmartAvatar src={partnerAvatarFinal} name={partnerNameFinal} className="w-28 h-28 text-3xl mb-4 shadow-md" />
              <h2 className="text-2xl font-bold">{partnerNameFinal}</h2>
-             <p className="text-sm text-gray-500 mt-1">Bazar TV Member</p>
+             <p className="text-sm text-gray-500 mt-1">Membro Bazar Social</p>
              <div className="flex gap-6 mt-6">
                 <button onClick={() => startWebRTC('voice')} className="flex flex-col items-center gap-1.5"><div className="w-12 h-12 rounded-full bg-blue-500/10 text-[#0084FF] flex items-center justify-center"><Phone size={22} /></div><span className="text-xs">Áudio</span></button>
                 <button onClick={() => startWebRTC('video')} className="flex flex-col items-center gap-1.5"><div className="w-12 h-12 rounded-full bg-blue-500/10 text-[#0084FF] flex items-center justify-center"><Video size={22} /></div><span className="text-xs">Vídeo</span></button>
