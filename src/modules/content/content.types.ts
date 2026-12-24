@@ -1,4 +1,5 @@
 // src/modules/content/content.types.ts
+export type ContentCategory = 'clips' | 'movies' | 'series' | 'cartoons' | 'trending';
 
 export interface Content {
     id: string;
@@ -6,11 +7,16 @@ export interface Content {
     title: string;
     description: string;
   
-    banner: string;        // imagem de destaque
-    videoUrl?: string;     // opcional (nem todo conteúdo tem vídeo)
+    banner: string;        // imagem de destaque / thumbnail
+    videoUrl?: string;     // opcional (vídeo vertical ou VOD)
   
-    category: string;      // ex: movies, series, cartoons
+    category: ContentCategory | string; // suporta categorias sociais e VOD
   
-    createdAt?: number;    // firestore timestamp simplificado
-  }
+    // Metadados sociais (Bazar TV)
+    authorId?: string;
+    authorName?: string;
+    viewsCount?: number;
+    likesCount?: number;
   
+    createdAt?: any;       // firestore Timestamp ou number simplificado
+}

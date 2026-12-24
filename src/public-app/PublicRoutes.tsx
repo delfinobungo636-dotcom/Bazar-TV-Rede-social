@@ -1,33 +1,26 @@
 import React from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 
-// Importações Originais
-import ShowCase from './pages/ShowCase'; 
+// Rota Principal: Landing Page Social
 import Home from "./pages/Home";
-import Pricing from "./pages/Pricing"; // Confirma se tens esta página ou remove
 
-// Novas Importações (Links Rápidos)
+// Links Rápidos e Rodapé
 import Conta from "./pages/conta";
 import Ajuda from "./pages/ajuda";
 import TermosDeUso from "./pages/TermosDeUso";
 import Privacidade from "./pages/privacidade";
 
-// Novas Importações (Categorias)
-import Desporto from "./pages/desporto";
-import Filmes from "./pages/filmes";
-import Noticias from "./pages/noticias";
-import Infantil from "./pages/infantil";
+// Hubs Sociais Verticais
+import LivesPage from "./pages/LivesPage";
+import CortesFeedPage from "./pages/CortesFeedPage";
+import GruposComunidade from "./pages/GruposComunidades";
+import CriadoresEmAlta from "./pages/CriadoresEmAltaPage";
 
 const PublicRoutes = () => {
   return (
     <Routes>
       {/* Rota Principal: Landing Page */}
       <Route path="/" element={<Home />} />
-
-      <Route path="/descobrir" element={<ShowCase />} />
-      
-      {/* Outras páginas públicas */}
-      <Route path="/pricing" element={<Pricing />} />
 
       {/* ==========================================
           ROTAS DOS LINKS RÁPIDOS E RODAPÉ
@@ -38,15 +31,14 @@ const PublicRoutes = () => {
       <Route path="/privacidade" element={<Privacidade />} />
 
       {/* ==========================================
-          ROTAS DAS CATEGORIAS (SHOWCASES)
+          ROTAS SOCIAIS (SEMÂNTICAS)
       ========================================== */}
-      <Route path="/desporto" element={<Desporto />} />
-      <Route path="/filmes" element={<Filmes />} />
-      <Route path="/noticias" element={<Noticias />} />
-      <Route path="/infantil" element={<Infantil />} />
+      <Route path="/lives" element={<LivesPage />} />
+      <Route path="/clips" element={<CortesFeedPage />} />
+      <Route path="/grupos" element={<GruposComunidade />} />
+      <Route path="/criadores" element={<CriadoresEmAlta />} />
 
-      {/* 🛑 CORREÇÃO: Catch-all seguro.
-          Se o usuário tentar uma rota maluca na parte pública, manda para Home. */}
+      {/* Fallback de segurança para rota desconhecida */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Flame, Compass } from 'lucide-react';
 
 interface HeroSectionProps {
   onStart: () => void;
@@ -7,50 +7,71 @@ interface HeroSectionProps {
 
 const HeroSection = ({ onStart }: HeroSectionProps) => {
   return (
-    <div className="relative h-[90vh] min-h-[550px] w-full bg-[#141414] overflow-hidden pointer-events-none">
+    <div className="relative h-[92vh] min-h-[600px] w-full bg-[#050505] overflow-hidden flex flex-col justify-end">
       
-      {/* 1. IMAGEM DE FUNDO E GRADIENTES PROFISSIONAIS */}
-      <div className="absolute inset-0 z-0">
+      {/* 1. FUNDO COM PROFUNDIDADE CINEMATOGRÁFICA (VIGNETTE + SCALE) */}
+      <div className="absolute inset-0 z-0 pointer-events-none">
         <img 
           src="https://firebasestorage.googleapis.com/v0/b/bazar-tv.firebasestorage.app/o/LandingPage%20images%2FIMG_3140.png?alt=media&token=7fbac419-1be1-42c8-9b9b-cfd8c2d3f55b" 
-          alt="Cinema Fundo" 
-          className="w-full h-full object-cover object-[80%_top] md:object-top opacity-90"
+          alt="Bazar TV Imersão" 
+          className="w-full h-full object-cover object-center opacity-75 scale-105 filter contrast-125"
           loading="eager"
           fetchPriority="high"
         />
-        
-        {/* Gradientes Cinematográficos */}
-        <div className="absolute bottom-0 left-0 w-full h-1/2 bg-gradient-to-t from-[#141414] via-[#141414]/70 to-transparent"></div>
-        <div className="absolute top-0 left-0 w-full md:w-2/3 h-full bg-gradient-to-r from-[#141414]/90 via-[#141414]/40 to-transparent"></div>
+        {/* Camas de sombra OLED pesadas para destaque tipográfico */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050505] via-[#050505]/50 to-transparent"></div>
+        <div className="absolute inset-0 bg-radial from-transparent via-[#050505]/40 to-[#050505]/90"></div>
       </div>
 
-      {/* 2. CONTEÚDO ADAPTATIVO */}
-      <div className="relative z-10 w-full h-full pointer-events-auto">
+      {/* 2. CONTEÚDO FLUTUANTE DE ALTO IMPACTO (ESTILO EDITORIAL/DIGITAL) */}
+      <div className="relative z-10 w-full max-w-7xl mx-auto px-6 md:px-16 pb-14 md:pb-20">
         
-        {/* TÍTULO PRINCIPAL - CENTRALIZADO E DESCIDO NO TELEMÓVEL (top-[62%]), ALINHADO À ESQUERDA NO PC (md:top-[38%]) */}
-        <div className="absolute top-[62%] md:top-[38%] left-0 md:left-6 w-full md:w-auto px-4 md:px-0 text-center md:text-left max-w-full md:max-w-xl animate-fadeIn">
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-[3.5rem] font-black text-white leading-[1.15] tracking-tighter drop-shadow-2xl will-change-transform">
-            <span className="block">O cinema angolano</span>
-            <span className="block ml-0 md:ml-8 text-transparent bg-clip-text bg-gradient-to-r from-red-600 to-orange-500 drop-shadow-lg mt-1">
-              em suas mãos
-            </span>
-          </h1>
+        {/* Micro-tag de localização / ecossistema */}
+        <div className="flex items-center gap-3 mb-6">
+          <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+          <span className="text-[11px] font-mono font-black uppercase tracking-[0.3em] text-red-500">
+            Angola • Live & Vertical Hub
+          </span>
         </div>
 
-        {/* SUBTÍTULO E BOTÃO - CENTRALIZADOS EM BAIXO */}
-        <div className="absolute bottom-8 md:bottom-16 left-0 w-full flex flex-col items-center text-center px-4 animate-fadeIn">
-          <p className="text-sm md:text-xl text-gray-200 mb-5 font-medium drop-shadow-md max-w-xl mx-auto leading-relaxed">
-            Assista aos melhores filmes, séries e canais ao vivo. <br className="hidden md:block"/>
-            Cancele quando quiser.
+        {/* Display Title Assimétrico */}
+        <div className="max-w-4xl">
+          <h1 className="text-5xl sm:text-7xl md:text-8xl font-black text-white leading-[0.95] tracking-[-0.04em] uppercase">
+            O pulso da <br />
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-zinc-200 to-zinc-500">
+              tua cultura.
+            </span>
+          </h1>
+          
+          <p className="mt-8 text-base md:text-xl text-zinc-400 font-normal max-w-xl leading-relaxed">
+            De Cabinda ao sul, os cortes que movem o algoritmo, as vozes que moldam o agora e o palco onde a tua atenção não descansa.
           </p>
+        </div>
 
+        {/* Barra de Ação & Métricas visuais rústicas */}
+        <div className="mt-10 flex flex-wrap items-center gap-6">
           <button 
             onClick={onStart}
-            className="bg-red-600 hover:bg-red-700 text-white text-lg md:text-2xl font-bold py-3.5 px-8 md:px-10 rounded-xl transition-all transform hover:scale-105 active:scale-95 flex items-center gap-3 shadow-[0_0_40px_rgba(220,38,38,0.4)] will-change-transform cursor-pointer"
+            className="group relative bg-white text-black hover:bg-red-600 hover:text-white text-base font-black uppercase tracking-wider py-5 px-10 rounded-full transition-all duration-300 flex items-center gap-3 shadow-2xl cursor-pointer"
           >
-            Começar Agora <ChevronRight size={24} />
+            <span>Explorar Agora</span>
+            <ArrowUpRight size={20} className="transition-transform group-hover:translate-x-1 group-hover:-translate-y-1" />
           </button>
-         
+
+          <div className="flex items-center gap-8 pl-4 border-l border-white/15">
+            <div>
+              <p className="text-[10px] font-mono uppercase text-zinc-500 tracking-widest">Ritmo</p>
+              <p className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5 mt-0.5">
+                <Flame size={14} className="text-orange-500" /> Virais 24h
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-mono uppercase text-zinc-500 tracking-widest">Palco</p>
+              <p className="text-sm font-black text-white uppercase tracking-wider mt-0.5">
+                Vertical + Live
+              </p>
+            </div>
+          </div>
         </div>
 
       </div>

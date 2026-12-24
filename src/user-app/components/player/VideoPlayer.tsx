@@ -266,36 +266,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, allEpisodes = [], on
     }
 
     if (content.videoUrl.includes('.m3u8')) {
-      if (Hls.isSupported()) {
+    if (Hls.isSupported()) {
         const hls = new Hls({
-          maxBufferLength: isLive ? 10 : 30, maxMaxBufferLength: isLive ? 15 : 60,
-          lowLatencyMode: true, liveSyncDurationCount: isLive ? 3 : undefined, abrEwmaDefaultEstimate: 1000000,
-        });
-
-        hls.loadSource(content.videoUrl);
-        hls.attachMedia(video);
-        hlsRef.current = hls;
-
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          setIsBuffering(false);
-          const levels = hls.levels;
-          if (userPlan === 1000) {
-            const bestLevel = levels.findIndex(l => l.height > 720);
-            hls.nextLevel = bestLevel === -1 ? levels.length - 1 : bestLevel - 1;
-          } else if (userPlan === 2999) {
-            const bestLevel = levels.findIndex(l => l.height > 1080);
-            hls.nextLevel = bestLevel === -1 ? levels.length - 1 : bestLevel - 1;
-          }
-          setAudioTracks(hls.audioTracks || []);
-          setSubtitleTracks(hls.subtitleTracks || []);
-          setActiveAudio(hls.audioTrack);
-          setActiveSubtitle(hls.subtitleTrack);
-
-          if (content.id) {
-            const savedTime = localStorage.getItem(`bazar_tv_time_${content.id}`);
-            if (savedTime && parseFloat(savedTime) > 0) video.currentTime = parseFloat(savedTime);
-          }
-          video.play().catch(() => setIsPlaying(false));
+          // Descodificação em background (Resolve as travagens em vídeos de 3+ minutos)
+          enableWorker: true, 
+          maxBufferLength: isLive ? 10 : 30, 
+          maxMaxBufferLength: isLive ? 15 : 60,
+          lowLatencyMode: true, 
+          liveSyncDurationCount: isLive ? 3 : undefined, 
+          // Arranca logo com uma boa estimativa de internet para evitar carregar a pior qualidade primeiro
+          abrEwmaDefaultEstimate: 2000000, 
+          // Evita que o player desista em redes 3G angolanas intermitentes
+          manifestLoadingMaxRetry: 5,
+          fragLoadingMaxRetry: 5,
         });
 
         hls.on(Hls.Events.ERROR, (event, data) => {

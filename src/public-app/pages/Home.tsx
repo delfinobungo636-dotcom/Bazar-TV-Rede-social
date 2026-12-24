@@ -1,41 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Navbar from '../components/layout/Navbar';
 import Footer from '../components/layout/Footer';
 import HeroSection from '../components/HeroSection';
 import LoginModal from '../components/modals/LoginModal';
 import RegisterModal from '../components/modals/RegisterModal';
 import PlansModal from '../components/modals/PlansModal';
-import ChatBotBazar from '../../shared/components/ChatBotBazar'; // Confirma se o caminho é este
-
-const useTimeBasedTheme = (): boolean => {
-  const [isDayTime, setIsDayTime] = useState<boolean>(true);
-  useEffect(() => {
-    const checkTime = () => {
-      const hour = new Date().getHours();
-      setIsDayTime(hour >= 6 && hour < 19);
-    };
-    checkTime();
-    const interval = setInterval(checkTime, 60000);
-    return () => clearInterval(interval);
-  }, []);
-  return isDayTime;
-};
 
 const Home = () => {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [showPlansModal, setShowPlansModal] = useState(false);
-  const isDay = useTimeBasedTheme();
 
-  // Função auxiliar: Quando escolhem um plano na Janela, abre o Registo
   const handlePlanSelected = (plan: any) => {
     console.log("Plano escolhido:", plan);
-    setShowPlansModal(false); // Fecha a janela dos planos
-    setShowRegister(true);    // Abre o registo
+    setShowPlansModal(false);
+    setShowRegister(true);
   };
 
   return (
-    <div className={`min-h-screen font-sans overflow-x-hidden transition-colors duration-500 ${isDay ? 'bg-[#f5f5f5] text-black' : 'bg-[#141414] text-white'}`}>
+    <div className="min-h-screen bg-[#141414] text-white font-sans overflow-x-hidden flex flex-col justify-between selection:bg-red-600/30">
       
       {/* 1. Barra de Navegação */}
       <Navbar 
@@ -43,13 +26,24 @@ const Home = () => {
         onOpenPlans={() => setShowPlansModal(true)} 
       />
 
-      {/* 2. Hero Section */}
-      <HeroSection onStart={() => setShowPlansModal(true)} />
+      {/* 2. Hero Section (Preenche o topo com o visual de impacto) */}
+      <main className="flex-1 w-full flex flex-col">
+        <HeroSection onStart={() => setShowPlansModal(true)} />
+        
+        {/* Secção opcional de pré-visualização rápida da rede social (evita o vazio antes do footer) */}
+        <section className="py-16 px-4 md:px-12 max-w-7xl mx-auto w-full text-center">
+          <p className="text-xs font-mono uppercase tracking-[0.2em] text-red-500 mb-2">Ecossistema Social</p>
+          <h2 className="text-2xl md:text-3xl font-black tracking-tight mb-4">Criadores, Lives e Cortes a Rolar 24/7</h2>
+          <p className="text-sm text-zinc-400 max-w-lg mx-auto">
+             Junta-te à comunidade, publica os teus melhores momentos verticais e interage em tempo real.
+          </p>
+        </section>
+      </main>
 
-      {/* 4. Rodapé */}
+      {/* 3. Rodapé colado no fundo com flex-col/justify-between */}
       <Footer />
 
-      {/* --- AS JANELAS (MODAIS) --- */}
+      {/* --- MODAIS --- */}
       {showPlansModal && (
         <PlansModal 
           isOpen={showPlansModal}
@@ -73,9 +67,6 @@ const Home = () => {
           onSwitchToLogin={() => { setShowRegister(false); setShowLogin(true); }}
         />
       )}
-      {/* 🔵 ARENA DO DUELO DE IAS */}
-      {/* <ChatBotBazar /> */}
-
     </div>
   );
 };

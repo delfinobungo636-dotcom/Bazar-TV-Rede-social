@@ -4,7 +4,7 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore'; 
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore'; 
 import { auth, db } from '../../shared/services/firebase';
 
 export class AuthService {
@@ -12,58 +12,38 @@ export class AuthService {
   static async login(email: string, password: string) {
     const cred = await signInWithEmailAndPassword(auth, email, password);
 
-    // 🤖 INJEÇÃO DO ROBÔ: Gerar e rastrear o ID único do dispositivo
+    // Registo de ID único do dispositivo para telemetria/sessões da rede social
     let deviceId = localStorage.getItem('bazar_device_id');
     if (!deviceId) {
-      // Cria um ID único combinando a data atual e uma string aleatória
       deviceId = `device_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
       localStorage.setItem('bazar_device_id', deviceId);
-      console.log("Novo Dispositivo Registado:", deviceId);
     }
 
     return cred.user;
   }
 
-  // --- REGISTO COM MOTOR DE TRIAL (DIAS GRÁTIS) ---
-  static async register(email: string, password: string, name: string) {
+  // --- REGISTO NA REDE SOCIAL BAZAR ---
+  static async register(email: string, password: string, name: string, username?: string) {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
 
     if (cred.user) {
       await updateProfile(cred.user, { displayName: name });
     }
 
-    // 1. Vai ao CÉREBRO (Settings) ver se estás a oferecer dias grátis
-    const platformSnap = await getDoc(doc(db, 'settings', 'platform'));
-    let trialDays = 0;
+    // Inicialização direta do perfil social (sem paywalls de cinema ou trial de planos)
+    const baseUsername = username || email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_');
     
-    if (platformSnap.exists()) {
-      trialDays = Number(platformSnap.data().freeTrialDays) || 0;
-    }
-
-    // 2. Prepara a Conta
-    let initialStatus = 'waiting_payment';
-    let initialPlan = 'nenhum';
-    let expiryDate = null;
-
-    // 3. Lógica do Trial: Se estiver configurado > 0, liberta a entrada!
-    if (trialDays > 0) {
-      initialStatus = 'active'; 
-      initialPlan = 'mobile';   
-      
-      const endDate = new Date();
-      endDate.setDate(endDate.getDate() + trialDays); // Calcula a data de corte
-      expiryDate = endDate;
-    }
-
-    // 4. Grava no Firebase com a Sentença de Trial aplicada
     await setDoc(doc(db, 'users', cred.user.uid), {
       uid: cred.user.uid,
       name,
+      username: baseUsername,
       email: cred.user.email,
       role: 'user',
-      plan: initialPlan,
-      subscriptionStatus: initialStatus,
-      subscriptionEnds: expiryDate, 
+      status: 'active',
+      profileImage: '',
+      bio: '',
+      followersCount: 0,
+      followingCount: 0,
       createdAt: serverTimestamp(),
     });
 

@@ -5,7 +5,7 @@ firebase.initializeApp({
   apiKey: "AIzaSyDF_Q45UnAHeuclljipL3YctqY741kxFTw",
   authDomain: "bazar-tv.firebaseapp.com",
   projectId: "bazar-tv",
-  storageBucket: "bazar-tv.firebasestorage.app",
+  storageBucket: "bazar-social-80e9c.firebasestorage.app",
   messagingSenderId: "386210431970",
   appId: "1:386210431970:web:5aac6e733172b32a6afbb"
 });

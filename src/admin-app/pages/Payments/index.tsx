@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { DollarSign, Check, X, Calendar, Search, Smartphone, Tv, Monitor, Users, Zap, FileText, RotateCcw, AlertCircle, ShieldCheck, Activity, RefreshCw } from 'lucide-react';
+import { DollarSign, Check, X, Calendar, Search, Smartphone, Tv, Monitor, Users, Zap, FileText, RotateCcw, ShieldCheck, Activity, RefreshCw, Sun, Moon } from 'lucide-react';
 import { db } from '../../../shared/services/firebase';
 import { collection, query, orderBy, onSnapshot, doc, updateDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 
@@ -20,8 +20,9 @@ const Payments = () => {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [localLight, setLocalLight] = useState<boolean>(false);
+  const l = localLight;
 
-  // 🚀 ENGINE DE SINCRONIZAÇÃO
   useEffect(() => {
     const q = query(collection(db, 'payments'), orderBy('createdAt', 'desc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -32,7 +33,6 @@ const Payments = () => {
     return () => unsubscribe();
   }, []);
 
-  // 🚀 FUNÇÃO PARA ENVIAR LOGS PARA A TELEMETRIA (V6)
   const logSystemAction = async (type: 'success' | 'warning' | 'error', message: string) => {
     try {
       await addDoc(collection(db, 'system_logs'), {
@@ -47,24 +47,17 @@ const Payments = () => {
     return date.toLocaleDateString('pt-PT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute:'2-digit' });
   };
 
-  // 🚀 APROVAR PAGAMENTO (Convergência com Subscrições)
   const handleApprove = async (payment: Payment) => {
     if (!window.confirm(`Confirmar entrada de ${Number(payment.amount).toLocaleString()} Kz e ativar plano ${payment.plan}?`)) return;
     try {
-      const approvalDate = new Date();
-      // 1. Atualiza o Pagamento
-      await updateDoc(doc(db, 'payments', payment.id), { status: 'approved', approvedAt: approvalDate });
-      
-      // 2. Calcula 30 dias e Atualiza o Cliente (Ativa o Sinal)
       const expiryDate = new Date();
       expiryDate.setDate(expiryDate.getDate() + 30);
+      await updateDoc(doc(db, 'payments', payment.id), { status: 'approved', approvedAt: new Date() });
       await updateDoc(doc(db, 'users', payment.userId), {
         plan: (payment.plan || '').toLowerCase(),
         subscriptionStatus: 'active', 
         subscriptionEnds: expiryDate 
       });
-
-      // 3. Dispara Log para a Telemetria
       await logSystemAction('success', `Pagamento Aprovado: ${payment.userEmail} (${payment.plan}) - ${payment.amount} Kz`);
       alert(`Sucesso! Cliente ativado.`);
     } catch (error) {
@@ -72,9 +65,8 @@ const Payments = () => {
     }
   };
 
-  // 🚀 ANULAR PAGAMENTO (Corta o Sinal)
   const handleUndo = async (payment: Payment) => {
-    if (!window.confirm(`Anular aprovação de ${payment.userEmail}? O cliente perderá acesso aos filmes.`)) return;
+    if (!window.confirm(`Anular aprovação de ${payment.userEmail}? O cliente perderá acesso.`)) return;
     try {
       await updateDoc(doc(db, 'payments', payment.id), { status: 'pending', approvedAt: null });
       await updateDoc(doc(db, 'users', payment.userId), { plan: 'nenhum', subscriptionStatus: 'waiting_payment', subscriptionEnds: null });
@@ -88,7 +80,6 @@ const Payments = () => {
     await logSystemAction('error', `Pagamento Rejeitado: ${payment.userEmail}`);
   };
 
-  // 🚀 MATEMÁTICA FINANCEIRA VIVA
   const stats = useMemo(() => {
     const approved = payments.filter(p => p.status === 'approved');
     const pending = payments.filter(p => p.status === 'pending');
@@ -106,47 +97,61 @@ const Payments = () => {
   const filteredPayments = payments.filter(p => (p.userEmail || '').toLowerCase().includes(searchTerm.toLowerCase()));
 
   return (
-    <div className="p-4 md:p-8 bg-[#050505] min-h-screen text-zinc-200 w-full selection:bg-blue-500/30">
+    <div className={`p-4 md:p-8 min-h-screen w-full font-sans transition-colors duration-300 ${
+      l ? 'bg-[#f4f1ea] text-stone-900 selection:bg-blue-600/20' : 'bg-[#050505] text-zinc-200 selection:bg-blue-500/30'
+    }`}>
       <div className="max-w-7xl mx-auto space-y-8">
         
         {/* CABEÇALHO */}
-        <header className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-10 border-b border-zinc-900 pb-8">
+        <header className={`flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-10 pb-8 border-b ${l ? 'border-stone-300' : 'border-zinc-900'}`}>
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-green-600/20 rounded-xl flex items-center justify-center border border-green-500/50 shadow-[0_0_25px_rgba(34,197,94,0.2)]">
-              <DollarSign size={24} className="text-green-500" />
+            <div className={`w-12 h-12 rounded-xl flex items-center justify-center border shadow-md ${l ? 'bg-green-700 text-white border-green-600' : 'bg-green-600/20 text-green-500 border-green-500/50 shadow-[0_0_25px_rgba(34,197,94,0.2)]'}`}>
+              <DollarSign size={24} />
             </div>
             <div>
-              <h1 className="text-3xl font-black italic tracking-tighter text-white">FINANCE <span className="text-green-500">GATEWAY</span></h1>
-              <p className="text-[10px] text-zinc-500 font-mono font-bold uppercase tracking-widest mt-1">Gestão de Caixa v6.0</p>
+              <h1 className={`text-3xl font-black italic tracking-tighter ${l ? 'text-stone-900' : 'text-white'}`}>FINANCE <span className="text-green-500">GATEWAY</span></h1>
+              <p className={`text-[10px] font-mono font-bold uppercase tracking-widest mt-1 ${l ? 'text-stone-500' : 'text-zinc-500'}`}>Gestão de Caixa v6.0</p>
             </div>
           </div>
-          <div className="bg-zinc-900/30 p-3 rounded-2xl border border-zinc-800 flex items-center gap-3">
-            <ShieldCheck size={16} className="text-green-500"/>
-            <span className="text-[10px] font-bold uppercase text-zinc-400">Transações Encriptadas</span>
+          
+          <div className="flex items-center gap-3">
+            <div className={`p-3 rounded-2xl border flex items-center gap-3 ${l ? 'bg-white border-stone-300 text-stone-700' : 'bg-zinc-900/30 border-zinc-800 text-zinc-400'}`}>
+              <ShieldCheck size={16} className="text-green-500"/>
+              <span className="text-[10px] font-bold uppercase">Transações Encriptadas</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLocalLight(!l)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 border transition-all ${
+                l ? 'bg-amber-200/60 border-amber-400 text-amber-900 shadow-inner' : 'bg-zinc-900 border-zinc-700 text-amber-400 hover:border-zinc-500'
+              }`}
+            >
+              {l ? <Sun size={15} className="text-amber-600" /> : <Moon size={15} />}
+              {l ? 'Luz Dia' : 'Luz Noite'}
+            </button>
           </div>
         </header>
 
         {/* CARDS DE TOTAIS FINANCEIROS */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-zinc-900/20 p-8 rounded-[2rem] border border-green-500/30 relative overflow-hidden shadow-lg group">
-            <div className="absolute inset-0 bg-green-500/5 group-hover:bg-green-500/10 transition-colors" />
+          <div className={`p-8 rounded-[2rem] border relative overflow-hidden shadow-lg group ${l ? 'bg-white border-green-300' : 'bg-zinc-900/20 border-green-500/30'}`}>
             <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-2 relative z-10">Total Faturado (Aprovado)</p>
-            <p className="text-4xl font-black text-white tracking-tighter relative z-10">{stats.totalApproved.toLocaleString()} <span className="text-green-500 text-xl">Kz</span></p>
+            <p className={`text-4xl font-black tracking-tighter relative z-10 ${l ? 'text-stone-900' : 'text-white'}`}>{stats.totalApproved.toLocaleString()} <span className="text-green-500 text-xl">Kz</span></p>
           </div>
           
-          <div className="bg-zinc-900/20 p-8 rounded-[2rem] border border-yellow-500/30 relative overflow-hidden shadow-lg group">
-            <div className="absolute inset-0 bg-yellow-500/5 group-hover:bg-yellow-500/10 transition-colors" />
+          <div className={`p-8 rounded-[2rem] border relative overflow-hidden shadow-lg group ${l ? 'bg-white border-yellow-300' : 'bg-zinc-900/20 border-yellow-500/30'}`}>
             <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-2 relative z-10">Caixa Pendente (A Aguardar)</p>
-            <p className="text-4xl font-black text-white tracking-tighter relative z-10">{stats.totalPending.toLocaleString()} <span className="text-yellow-500 text-xl">Kz</span></p>
+            <p className={`text-4xl font-black tracking-tighter relative z-10 ${l ? 'text-stone-900' : 'text-white'}`}>{stats.totalPending.toLocaleString()} <span className="text-yellow-500 text-xl">Kz</span></p>
           </div>
 
-          <div className="bg-zinc-900/20 p-8 rounded-[2rem] border border-zinc-800 relative overflow-hidden shadow-lg flex items-center justify-between">
+          <div className={`p-8 rounded-[2rem] border relative overflow-hidden shadow-lg flex items-center justify-between ${l ? 'bg-white border-stone-300' : 'bg-zinc-900/20 border-zinc-800'}`}>
             <div className="relative z-10">
               <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-2">Volume de Vendas</p>
-              <p className="text-4xl font-black text-white tracking-tighter">{payments.filter(p => p.status === 'approved').length}</p>
+              <p className={`text-4xl font-black tracking-tighter ${l ? 'text-stone-900' : 'text-white'}`}>{payments.filter(p => p.status === 'approved').length}</p>
               <p className="text-[10px] text-zinc-500 mt-1 font-bold">Assinaturas Validadas</p>
             </div>
-            <Activity size={48} className="text-zinc-800 relative z-10" />
+            <Activity size={48} className={l ? 'text-stone-300' : 'text-zinc-800'} />
           </div>
         </div>
 
@@ -156,23 +161,23 @@ const Payments = () => {
             <Zap size={16} className="text-blue-500"/> Distribuição de Ativos por Plano
           </h3>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <PlanStatCard icon={<Smartphone size={16}/>} title="Mobile" count={stats.countMobile} color="blue" />
-            <PlanStatCard icon={<Monitor size={16}/>} title="Standard" count={stats.countStandard} color="emerald" />
-            <PlanStatCard icon={<Tv size={16}/>} title="Premium" count={stats.countPremium} color="purple" />
-            <PlanStatCard icon={<Users size={16}/>} title="Família" count={stats.countFamilia} color="orange" />
+            <PlanStatCard icon={<Smartphone size={16}/>} title="Mobile" count={stats.countMobile} color="blue" isLight={l} />
+            <PlanStatCard icon={<Monitor size={16}/>} title="Standard" count={stats.countStandard} color="emerald" isLight={l} />
+            <PlanStatCard icon={<Tv size={16}/>} title="Premium" count={stats.countPremium} color="purple" isLight={l} />
+            <PlanStatCard icon={<Users size={16}/>} title="Família" count={stats.countFamilia} color="orange" isLight={l} />
           </div>
         </div>
 
         {/* TABELA DE TRANSAÇÕES */}
-        <div className="bg-black border border-zinc-800 rounded-[2rem] overflow-hidden shadow-2xl mt-8">
-          <div className="p-6 border-b border-zinc-800 flex flex-col sm:flex-row justify-between items-center gap-4 bg-zinc-900/40">
-            <h3 className="font-bold text-zinc-300 text-sm uppercase tracking-widest">Auditoria de Caixa</h3>
+        <div className={`border rounded-[2rem] overflow-hidden shadow-2xl mt-8 ${l ? 'bg-white border-stone-300' : 'bg-black border-zinc-800'}`}>
+          <div className={`p-6 border-b flex flex-col sm:flex-row justify-between items-center gap-4 ${l ? 'bg-stone-100/60 border-stone-300' : 'bg-zinc-900/40 border-zinc-800'}`}>
+            <h3 className={`font-bold text-sm uppercase tracking-widest ${l ? 'text-stone-800' : 'text-zinc-300'}`}>Auditoria de Caixa</h3>
             <div className="relative w-full sm:w-80">
               <Search className="absolute left-4 top-3.5 text-zinc-500" size={16} />
               <input 
                 type="text" 
                 placeholder="Pesquisar cliente..." 
-                className="w-full bg-black border border-zinc-800 text-white pl-11 pr-4 py-3 rounded-xl text-xs focus:border-green-500 outline-none transition-all font-mono shadow-inner"
+                className={`w-full border pl-11 pr-4 py-3 rounded-xl text-xs outline-none transition-all font-mono shadow-inner ${l ? 'bg-stone-50 border-stone-300 text-stone-900 focus:border-green-600' : 'bg-black border-zinc-800 text-white focus:border-green-500'}`}
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
               />
@@ -181,7 +186,7 @@ const Payments = () => {
 
           <div className="overflow-x-auto">
             <table className="w-full text-left">
-              <thead className="bg-zinc-900/80 text-zinc-500 text-[10px] uppercase font-black tracking-widest border-b border-zinc-800">
+              <thead className={`text-[10px] uppercase font-black tracking-widest border-b ${l ? 'bg-stone-100 text-stone-500 border-stone-300' : 'bg-zinc-900/80 text-zinc-500 border-zinc-800'}`}>
                 <tr>
                   <th className="p-5">Cliente</th>
                   <th className="p-5">Pacote & Valor</th>
@@ -190,32 +195,32 @@ const Payments = () => {
                   <th className="p-5 text-right">Ação / Decisão</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-900/50">
+              <tbody className={`divide-y ${l ? 'divide-stone-200' : 'divide-zinc-900/50'}`}>
                 {loading ? (
                   <tr><td colSpan={5} className="p-10 text-center"><RefreshCw className="animate-spin mx-auto text-zinc-600" /></td></tr>
                 ) : filteredPayments.map(payment => (
-                  <tr key={payment.id} className="hover:bg-zinc-900/30 transition-colors group">
+                  <tr key={payment.id} className={`transition-colors group ${l ? 'hover:bg-stone-50' : 'hover:bg-zinc-900/30'}`}>
                     <td className="p-5">
-                      <div className="font-bold text-white text-xs tracking-tight">{payment.userEmail}</div>
-                      <div className="text-[9px] text-zinc-600 font-mono mt-1">ID: {payment.id.slice(0,8)}...</div>
+                      <div className={`font-bold text-xs tracking-tight ${l ? 'text-stone-900' : 'text-white'}`}>{payment.userEmail}</div>
+                      <div className="text-[9px] text-zinc-500 font-mono mt-1">ID: {payment.id.slice(0,8)}...</div>
                     </td>
                     <td className="p-5">
                       <div className="flex flex-col">
-                        <span className="font-black text-zinc-400 uppercase text-[10px] tracking-widest mb-1">{payment.plan}</span>
-                        <span className="text-green-400 font-bold font-mono text-sm">{Number(payment.amount).toLocaleString()} Kz</span>
+                        <span className="font-black text-zinc-500 uppercase text-[10px] tracking-widest mb-1">{payment.plan}</span>
+                        <span className="text-green-500 font-bold font-mono text-sm">{Number(payment.amount).toLocaleString()} Kz</span>
                       </div>
                     </td>
-                    <td className="p-5 text-[10px] font-mono text-zinc-400">
-                      <div className="flex items-center gap-2"><Calendar size={12} className="text-zinc-600"/> {formatDate(payment.createdAt)}</div>
+                    <td className={`p-5 text-[10px] font-mono ${l ? 'text-stone-600' : 'text-zinc-400'}`}>
+                      <div className="flex items-center gap-2"><Calendar size={12} className="text-zinc-500"/> {formatDate(payment.createdAt)}</div>
                     </td>
                     <td className="p-5 text-center">
                       <div className="flex flex-col items-center gap-2">
                         {payment.reference ? (
-                          <span className="font-mono text-[10px] text-zinc-300 bg-zinc-800 px-2 py-1 rounded">REF: {payment.reference}</span>
-                        ) : <span className="text-[10px] text-zinc-600 italic">Sem REF</span>}
+                          <span className={`font-mono text-[10px] px-2 py-1 rounded ${l ? 'bg-stone-200 text-stone-800' : 'bg-zinc-800 text-zinc-300'}`}>REF: {payment.reference}</span>
+                        ) : <span className="text-[10px] text-zinc-500 italic">Sem REF</span>}
                         
                         {payment.proofUrl && (
-                          <a href={payment.proofUrl} target="_blank" rel="noreferrer" className="text-[10px] text-blue-400 hover:text-blue-300 underline flex items-center gap-1">
+                          <a href={payment.proofUrl} target="_blank" rel="noreferrer" className="text-[10px] text-blue-500 hover:text-blue-400 underline flex items-center gap-1">
                             <FileText size={12}/> Abrir Recibo
                           </a>
                         )}
@@ -238,7 +243,7 @@ const Payments = () => {
                               {payment.status === 'approved' ? 'APROVADO' : 'REJEITADO'}
                             </span>
                             {payment.status === 'approved' && (
-                              <button onClick={() => handleUndo(payment)} title="Anular Aprovação" className="text-zinc-600 hover:text-yellow-500 p-1 transition-colors">
+                              <button onClick={() => handleUndo(payment)} title="Anular Aprovação" className="text-zinc-500 hover:text-yellow-500 p-1 transition-colors">
                                 <RotateCcw size={14} />
                               </button>
                             )}
@@ -258,12 +263,12 @@ const Payments = () => {
 };
 
 // COMPONENTE ATÓMICO PARA O DESIGN
-const PlanStatCard = ({ icon, title, count, color }: any) => {
+const PlanStatCard = ({ icon, title, count, color, isLight }: any) => {
   const colors: Record<string, string> = {
-    blue: 'text-blue-500 border-blue-500/30 bg-blue-500/5',
-    emerald: 'text-emerald-500 border-emerald-500/30 bg-emerald-500/5',
-    purple: 'text-purple0-500 border-purple-500/30 bg-purple-500/5',
-    orange: 'text-orange-500 border-orange-500/30 bg-orange-500/5',
+    blue: isLight ? 'text-blue-700 border-blue-300 bg-blue-50' : 'text-blue-500 border-blue-500/30 bg-blue-500/5',
+    emerald: isLight ? 'text-emerald-700 border-emerald-300 bg-emerald-50' : 'text-emerald-500 border-emerald-500/30 bg-emerald-500/5',
+    purple: isLight ? 'text-purple-700 border-purple-300 bg-purple-50' : 'text-purple-500 border-purple-500/30 bg-purple-500/5',
+    orange: isLight ? 'text-orange-700 border-orange-300 bg-orange-50' : 'text-orange-500 border-orange-500/30 bg-orange-500/5',
   };
   return (
     <div className={`p-4 rounded-2xl border ${colors[color]} flex items-center justify-between`}>

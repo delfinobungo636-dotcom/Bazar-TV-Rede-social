@@ -17,7 +17,7 @@ export default function App() {
     );
   }
 
-  // 🚨 AQUI ESTÁ O BLOQUEIO REAL DO MODO DE MANUTENÇÃO 🚨
+  // MODO DE MANUTENÇÃO DA PLATAFORMA
   if (sysConfig?.maintenanceMode === true && !isAdmin) {
     return (
       <div className="fixed inset-0 min-h-screen bg-[#050505] flex flex-col items-center justify-center text-white p-6 text-center z-[9999]">
@@ -28,16 +28,14 @@ export default function App() {
     );
   }
 
-  // 🚀 VERIFICAÇÃO DE ROTA: Descobre se estamos no painel de administração
   const isAdminRoute = window.location.pathname.startsWith('/admin');
 
   return (
     <>
       {user ? <UserRoutes /> : <PublicRoutes />}
       
-      {/* O CHATBOT VERMELHO SÓ APARECE SE NÃO ESTIVERMOS NO ADMIN APP */}
       {!isAdminRoute && (
-        <ChatBotBazar provider="gemini" accentColor="#e63946" side="right" botName="Bazar AI (Gemini)" />
+        <ChatBotBazar provider="gemini" side="right" botName="Bazar AI" />
       )}
     </>
   );

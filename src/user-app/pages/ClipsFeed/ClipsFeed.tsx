@@ -1,44 +1,34 @@
 // ==========================================
-// ClipFeed — Bazar TV Cortes V9 (Completo & Blindado)
+// ClipFeed — Bazar TV Cortes V27 (PWA Fullscreen, Zero Buffer & Resiliência)
 // ==========================================
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { AudioDetailsModal } from './AudioDetailsModal';
+import { ImmersivePublishModal } from '../../pages/Profile/ImmersivePublishModal';
+import { ClipShareModal } from './ClipShareModal';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  collection,
-  getDocs,
-  query,
-  orderBy,
-  doc,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
-  getDoc,
-  increment,
-  addDoc,
-  serverTimestamp,
-  Timestamp
+  collection, getDocs, query, orderBy, doc, updateDoc,
+  arrayUnion, arrayRemove, getDoc, increment, addDoc,
+  serverTimestamp, Timestamp, setDoc, deleteDoc, limit, startAfter, runTransaction
 } from 'firebase/firestore';
 import {
-  Heart,
-  Share2,
-  Bookmark,
-  ShieldCheck,
-  Music,
-  Sparkles,
-  MessageCircle,
-  X,
-  Plus,
-  Camera,
-  Loader2,
-  Link2,
-  Send,
-  CheckCircle2
+  Heart, Share2, Bookmark, Music, Sparkles, MessageCircle,
+  Camera, Loader2, CheckCircle2, Play, Plus, X
 } from 'lucide-react';
 
+// Importações dos serviços
 import { db } from '../../../shared/services/firebase';
 import { useAuth } from '../../../modules/auth/auth.hooks';
 import { CommentsPanel } from './CommentsPanel';
+import { triggerSocialNotification } from '../../../shared/services/NotificationService';
+import { toggleFollowUser } from '../../../shared/services/followService';
+import { downloadVideoWithBumper } from '../../../shared/services/ffmpegService';
+import {
+  getPlaybackPolicy,
+  safelyPauseMedia,
+  safelyPlayMedia,
+} from '../../../shared/services/mediaPlayback';
 
 export interface ClipItem {
   id: string;
@@ -46,6 +36,10 @@ export interface ClipItem {
   authorName: string;
   authorImage: string;
   videoUrl: string;
+  coverUrl?: string;
+  thumbnailUrl?: string;
+  imageUrls?: string[];
+  audioTrackUrl?: string;
   title: string;
   description: string;
   createdAt: any;
@@ -58,6 +52,10 @@ export interface ClipItem {
   commentsCount?: number;
   authorFollowersCount?: number;
   uniqueKey?: string;
+  engagementScore?: number;
+  isUnseen?: boolean;
+  isTextPost?: boolean;
+  bgColor?: string;
 }
 
 interface StoryInfo {
@@ -70,44 +68,98 @@ interface StoryInfo {
   viewedBy?: string[];
 }
 
-type ShareTarget = {
-  name: string;
-  colorClass: string;
-  buildUrl?: (url: string, text: string) => string;
-  copyOnly?: boolean;
+const PHOTO_TOP_OFFSET_PX = 64;
+const SWIPE_THRESHOLD_PX = 50;
+
+type ClipFeedCache = {
+  clips: ClipItem[];
+  stories: Record<string, StoryInfo>;
+  savedClipIds: string[];
+  followingUserIds: string[];
+  createdAt: number;
+  lastVisibleDoc: any;
 };
 
-const SHARE_TARGETS: ShareTarget[] = [
-  { name: 'WhatsApp', colorClass: 'bg-[#25D366]', buildUrl: (url, text) => `https://wa.me/?text=${encodeURIComponent(`${text}${url}`)}` },
-  { name: 'Facebook', colorClass: 'bg-[#1877F2]', buildUrl: (url) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}` },
-  { name: 'X', colorClass: 'bg-black', buildUrl: (url, text) => `https://twitter.com/intent/tweet?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}` },
-  { name: 'Telegram', colorClass: 'bg-[#26A5E4]', buildUrl: (url, text) => `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}` },
-  { name: 'Instagram', colorClass: 'bg-gradient-to-tr from-amber-400 via-pink-600 to-purple-600', copyOnly: true },
-  { name: 'TikTok', colorClass: 'bg-zinc-900 border border-zinc-700', copyOnly: true },
-];
+const CLIP_FEED_CACHE_TTL = 5 * 60 * 1000;
+const clipFeedMemoryCache = new Map<string, ClipFeedCache>();
+const feedPositionMemory = new Map<string, number>();
+const profileMemoryCache = new Map<string, any>();
+
+const getFeedCacheKey = (uid?: string | null) => (uid ? `user:${uid}` : 'guest');
+const getCachedFeed = (key: string) => {
+  const cached = clipFeedMemoryCache.get(key);
+  if (!cached) return null;
+  if (Date.now() - cached.createdAt > CLIP_FEED_CACHE_TTL) {
+    clipFeedMemoryCache.delete(key);
+    return null;
+  }
+  return cached;
+};
+
+const useTimeBasedTheme = (): boolean => {
+  const [isDayTime, setIsDayTime] = useState<boolean>(true);
+  useEffect(() => {
+    const checkTime = () => {
+      const hour = new Date().getHours();
+      setIsDayTime(hour >= 6 && hour < 19);
+    };
+    checkTime();
+    const interval = setInterval(checkTime, 60000);
+    return () => clearInterval(interval);
+  }, []);
+  return isDayTime;
+};
 
 const ClipFeed: React.FC = () => {
+  const activeClipIdRef = useRef<string | null>(null);
+  const activeClipIndexRef = useRef<number>(0);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  
+  const isDay = useTimeBasedTheme();
+
   const targetClipId = searchParams.get('clip');
 
-  const videoRefs = useRef<{ [key: string]: HTMLVideoElement | null }>({});
+  const mediaRefs = useRef<{ [key: string]: HTMLVideoElement | HTMLAudioElement | null }>({});
   const containerRef = useRef<HTMLDivElement | null>(null);
   const countedViewIds = useRef<Set<string>>(new Set());
   const countedCompletionIds = useRef<Set<string>>(new Set());
 
   const [baseClips, setBaseClips] = useState<ClipItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeClipIndex, setActiveClipIndex] = useState<number>(0);
+  const [lastVisible, setLastVisible] = useState<any>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const [hasInteracted, setHasInteracted] = useState(false);
+  // Estado de buffering individual para cada vídeo
+  const [bufferingClips, setBufferingClips] = useState<Record<string, boolean>>({});
+
+  const feedCacheKey = getFeedCacheKey(user?.uid);
+  const [activeClipIndex, setActiveClipIndex] = useState<number>(() => {
+    const initial = feedPositionMemory.get(feedCacheKey) ?? 0;
+    activeClipIndexRef.current = initial;
+    return initial;
+  });
+
+  const [isPaused, setIsPaused] = useState(false);
+  const [isImmersiveMode, setIsImmersiveMode] = useState(false);
+  const holdTimeoutRef = useRef<any>(null);
+
+  const [photoIndexes, setPhotoIndexes] = useState<Record<string, number>>({});
+  const [dragState, setDragState] = useState<{ clipId: string; offsetPx: number } | null>(null);
+  const touchStartXRef = useRef<number>(0);
+  const touchDeltaXRef = useRef<number>(0);
+  const draggingClipIdRef = useRef<string | null>(null);
 
   const [savedClipIds, setSavedClipIds] = useState<string[]>([]);
   const [followingUserIds, setFollowingUserIds] = useState<string[]>([]);
-
   const [openCommentsForClipId, setOpenCommentsForClipId] = useState<string | null>(null);
+
+  const [selectedAudioClip, setSelectedAudioClip] = useState<ClipItem | null>(null);
+  const [selectedSoundToPublish, setSelectedSoundToPublish] = useState<{ url: string; title: string } | null>(null);
+  const [isImmersivePublishOpen, setIsImmersivePublishOpen] = useState(false);
 
   const [isStoryModalOpen, setIsStoryModalOpen] = useState(false);
   const [storyCaption, setStoryCaption] = useState('');
@@ -118,15 +170,397 @@ const ClipFeed: React.FC = () => {
   const [shareTargetClip, setShareTargetClip] = useState<ClipItem | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
 
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(0);
+
   const showShareToast = useCallback((msg: string) => {
     setShareToast(msg);
     setTimeout(() => setShareToast(null), 2500);
   }, []);
 
+  const handleTouchStartOrMouseDown = () => {
+    holdTimeoutRef.current = setTimeout(() => setIsImmersiveMode(true), 800);
+  };
+
+  const handleTouchEndOrMouseUp = () => {
+    if (holdTimeoutRef.current) {
+      clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
+    }
+    if (isImmersiveMode) setIsImmersiveMode(false);
+  };
+
+  // Sincronização de Mute nativo
+  useEffect(() => {
+    Object.values(mediaRefs.current).forEach((media) => {
+      if (media) {
+        media.muted = !soundEnabled;
+      }
+    });
+  }, [soundEnabled]);
+
+  // Registro de Presença na Rede (NOC Telemetria)
+  useEffect(() => {
+    let presenceDocRef: any = null;
+    const registerPresence = async () => {
+      let guestId = localStorage.getItem('bazar_guest_id');
+      if (!guestId) {
+        guestId = `guest_${Math.random().toString(36).substring(2, 9)}_${Date.now()}`;
+        localStorage.setItem('bazar_guest_id', guestId);
+      }
+      const sessionId = user ? user.uid : guestId;
+      presenceDocRef = doc(db, 'active_sessions', sessionId);
+
+      try {
+        await setDoc(
+          presenceDocRef,
+          {
+            userId: sessionId,
+            title: user ? `Criador: ${user.displayName || user.email}` : 'Espectador Anónimo (Feed)',
+            resolution: 'Vertical 9:16 (Auto)',
+            deviceType: /Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop',
+            timestamp: serverTimestamp(),
+            province: 'Cabinda / Luanda',
+          },
+          { merge: true }
+        );
+      } catch (err) {}
+    };
+
+    registerPresence();
+    const interval = setInterval(registerPresence, 300000);
+    return () => {
+      clearInterval(interval);
+      if (presenceDocRef) deleteDoc(presenceDocRef).catch(() => {});
+    };
+  }, [user]);
+
+  // Carregamento Inicial do Feed
+  useEffect(() => {
+    let cancelled = false;
+    const cacheKey = getFeedCacheKey(user?.uid);
+    const cached = getCachedFeed(cacheKey);
+
+    if (cached) {
+      const cachedClips = cached.clips.map((c) => ({
+        ...c,
+        isUnseen: user ? !c.viewedBy?.includes(user.uid) : true,
+      }));
+      setBaseClips(cachedClips);
+      setStoriesByUser(cached.stories);
+      setSavedClipIds(cached.savedClipIds);
+      setFollowingUserIds(cached.followingUserIds);
+      setLastVisible(cached.lastVisibleDoc);
+      setLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const fetchFeed = async () => {
+      try {
+        const clipsQuery = query(collection(db, 'clips'), orderBy('createdAt', 'desc'), limit(15));
+        const storiesQuery = query(collection(db, 'stories'), orderBy('createdAt', 'desc'), limit(100));
+        const [clipsSnapshot, storiesSnapshot] = await Promise.all([
+          getDocs(clipsQuery),
+          getDocs(storiesQuery),
+        ]);
+        if (cancelled) return;
+
+        setLastVisible(clipsSnapshot.docs[clipsSnapshot.docs.length - 1]);
+
+        let fetchedClips: ClipItem[] = clipsSnapshot.docs.map(
+          (docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ClipItem)
+        );
+        const uniquePublishers = [...new Set(fetchedClips.map((c) => c.publisherId).filter(Boolean))];
+        const profilesMap: Record<string, any> = {};
+
+        await Promise.all(
+          uniquePublishers.map(async (uid) => {
+            if (profileMemoryCache.has(uid)) {
+              profilesMap[uid] = profileMemoryCache.get(uid);
+              return;
+            }
+            try {
+              const snap = await getDoc(doc(db, 'users', uid));
+              if (snap.exists()) {
+                profilesMap[uid] = snap.data();
+                profileMemoryCache.set(uid, profilesMap[uid]);
+              }
+            } catch {}
+          })
+        );
+
+        fetchedClips = fetchedClips.map((clip) => ({
+          ...clip,
+          authorName:
+            profilesMap[clip.publisherId]?.name ||
+            profilesMap[clip.publisherId]?.displayName ||
+            clip.authorName ||
+            'Utilizador',
+          authorImage:
+            profilesMap[clip.publisherId]?.profileImage ||
+            profilesMap[clip.publisherId]?.photoURL ||
+            profilesMap[clip.publisherId]?.avatar ||
+            clip.authorImage ||
+            '',
+          isUnseen: user ? !clip.viewedBy?.includes(user.uid) : true,
+        }));
+
+        const latestByUser: Record<string, StoryInfo> = {};
+        storiesSnapshot.docs.forEach((d) => {
+          const data = d.data();
+          const uid = data.userId;
+          if (uid && !latestByUser[uid]) latestByUser[uid] = { id: d.id, ...data } as StoryInfo;
+        });
+
+        let orderedClips = [...fetchedClips];
+        if (targetClipId) {
+          const targetIndex = orderedClips.findIndex((c) => c.id === targetClipId);
+          if (targetIndex > 0) {
+            const [target] = orderedClips.splice(targetIndex, 1);
+            orderedClips.unshift(target);
+          }
+        } else {
+          for (let i = orderedClips.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [orderedClips[i], orderedClips[j]] = [orderedClips[j], orderedClips[i]];
+          }
+        }
+
+        let saved: string[] = [];
+        let following: string[] = [];
+        if (user) {
+          try {
+            const userSnap = await getDoc(doc(db, 'users', user.uid));
+            if (userSnap.exists()) {
+              const data = userSnap.data();
+              saved = Array.isArray(data.savedClips) ? data.savedClips : [];
+              following = Array.isArray(data.following) ? data.following : [];
+            }
+          } catch {}
+        }
+
+        const cachePayload: ClipFeedCache = {
+          clips: orderedClips,
+          stories: latestByUser,
+          savedClipIds: saved,
+          followingUserIds: following,
+          createdAt: Date.now(),
+          lastVisibleDoc: clipsSnapshot.docs[clipsSnapshot.docs.length - 1],
+        };
+        clipFeedMemoryCache.set(cacheKey, cachePayload);
+
+        if (!cancelled) {
+          setBaseClips(orderedClips);
+          setStoriesByUser(latestByUser);
+          setSavedClipIds(saved);
+          setFollowingUserIds(following);
+        }
+      } catch (error) {
+        console.error('Erro ao carregar cortes:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    fetchFeed();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, targetClipId]);
+
+  // Carregamento Infinito (Pagination)
+  const fetchMoreClips = useCallback(async () => {
+    if (loadingMore || !lastVisible) return;
+    setLoadingMore(true);
+    try {
+      const nextQuery = query(
+        collection(db, 'clips'),
+        orderBy('createdAt', 'desc'),
+        startAfter(lastVisible),
+        limit(15)
+      );
+      const snapshot = await getDocs(nextQuery);
+
+      if (snapshot.empty) {
+        setLastVisible(null);
+        return;
+      }
+
+      setLastVisible(snapshot.docs[snapshot.docs.length - 1]);
+      let newClips: ClipItem[] = snapshot.docs.map(
+        (docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ClipItem)
+      );
+
+      newClips = newClips.map((clip) => {
+        const cachedProfile = profileMemoryCache.get(clip.publisherId);
+        return {
+          ...clip,
+          authorName: cachedProfile?.name || clip.authorName || 'Utilizador',
+          authorImage: cachedProfile?.profileImage || clip.authorImage || '',
+          isUnseen: user ? !clip.viewedBy?.includes(user.uid) : true,
+        };
+      });
+
+      for (let i = newClips.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [newClips[i], newClips[j]] = [newClips[j], newClips[i]];
+      }
+
+      setBaseClips((prev) => [...prev, ...newClips]);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [lastVisible, loadingMore, user]);
+
+  const clips = useMemo(
+    () =>
+      baseClips.map((clip, idx) => ({
+        ...clip,
+        uniqueKey: `${clip.id}_${idx}`,
+      })),
+    [baseClips]
+  );
+
+  // Observer e Gestão do Vídeo Ativo
+  useEffect(() => {
+    if (clips.length === 0 || !containerRef.current) return;
+
+    const savedIndex = feedPositionMemory.get(feedCacheKey);
+    if (typeof savedIndex === 'number' && savedIndex > 0) {
+      requestAnimationFrame(() => {
+        containerRef.current?.scrollTo({ top: savedIndex * window.innerHeight, behavior: 'auto' });
+      });
+    }
+
+    const observerOptions = { root: containerRef.current, threshold: 0.6 };
+    const handleIntersection: IntersectionObserverCallback = (entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+
+        const uniqueKey = entry.target.getAttribute('data-unique-key');
+        const clipId = entry.target.getAttribute('data-clip-id');
+        const indexStr = entry.target.getAttribute('data-index');
+
+        if (indexStr !== null) {
+          const newIndex = parseInt(indexStr, 10);
+
+          if (activeClipIndexRef.current !== newIndex) {
+            activeClipIndexRef.current = newIndex;
+            setActiveClipIndex(newIndex);
+            activeClipIdRef.current = clipId;
+            feedPositionMemory.set(feedCacheKey, newIndex);
+
+            if (newIndex >= clips.length - 4 && !loadingMore && lastVisible) {
+              fetchMoreClips();
+            }
+
+            setIsPaused(false);
+            const mediaElement = mediaRefs.current[uniqueKey || ''];
+            if (mediaElement) {
+              mediaElement.currentTime = 0;
+              mediaElement.muted = !soundEnabled;
+              safelyPlayMedia(mediaElement).catch(() => {
+                setIsPaused(true);
+              });
+            }
+            if (clipId) registerView(clipId);
+          }
+        }
+      });
+    };
+
+    const observer = new IntersectionObserver(handleIntersection, observerOptions);
+    document.querySelectorAll('.clip-item-container').forEach((node) => observer.observe(node));
+
+    return () => observer.disconnect();
+  }, [clips.length, fetchMoreClips, loadingMore, lastVisible, feedCacheKey, soundEnabled]);
+
+  const registerView = useCallback(
+    async (clipId: string) => {
+      if (countedViewIds.current.has(clipId)) return;
+      countedViewIds.current.add(clipId);
+
+      let viewerId = user?.uid;
+      if (!viewerId) {
+        viewerId = localStorage.getItem('bazar_guest_id') ?? undefined;
+        if (!viewerId) {
+          viewerId = `guest_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
+          localStorage.setItem('bazar_guest_id', viewerId);
+        }
+      }
+
+      const clipRef = doc(db, 'clips', clipId);
+      const viewRef = doc(db, 'clips', clipId, 'views', viewerId);
+      const dateKey = new Date().toISOString().slice(0, 10);
+
+      try {
+        const wasCounted = await runTransaction(db, async (transaction) => {
+          const [clipSnap, viewSnap] = await Promise.all([
+            transaction.get(clipRef),
+            transaction.get(viewRef),
+          ]);
+
+          if (!clipSnap.exists()) return false;
+
+          const clipData = clipSnap.data();
+          const alreadyInArray =
+            Array.isArray(clipData.viewedBy) && clipData.viewedBy.includes(viewerId);
+
+          if (viewSnap.exists() || alreadyInArray) {
+            if (!viewSnap.exists()) {
+              transaction.set(viewRef, { timestamp: serverTimestamp(), isGuest: !user });
+            }
+            return false;
+          }
+
+          transaction.set(viewRef, { timestamp: serverTimestamp(), isGuest: !user });
+          transaction.update(clipRef, {
+            viewedBy: arrayUnion(viewerId),
+            viewsCount: increment(1),
+            [`analytics.viewsByDate.${dateKey}`]: increment(1),
+          });
+
+          return true;
+        });
+
+        if (wasCounted) {
+          setBaseClips((prev) =>
+            prev.map((clip) => {
+              if (clip.id !== clipId) return clip;
+              return {
+                ...clip,
+                viewedBy: Array.from(new Set([...(clip.viewedBy || []), viewerId!])),
+                viewsCount: (clip.viewsCount || 0) + 1,
+              };
+            })
+          );
+        }
+      } catch (error) {
+        countedViewIds.current.delete(clipId);
+        console.error('Erro ao registar visualização:', error);
+      }
+    },
+    [user]
+  );
+
+  const registerCompletion = useCallback((clipId: string) => {
+    if (countedCompletionIds.current.has(clipId)) return;
+    countedCompletionIds.current.add(clipId);
+    const now = new Date();
+    const dateKey = now.toISOString().split('T')[0];
+    updateDoc(doc(db, 'clips', clipId), {
+      completionsCount: increment(1),
+      [`analytics.completionsByDate.${dateKey}`]: increment(1),
+    }).catch(() => {});
+  }, []);
+
   const handlePublishStory = async () => {
     if (!user || !storyCaption.trim()) return;
     setUploadingStory(true);
-    
     try {
       const newStoryData = {
         userId: user.uid,
@@ -134,198 +568,45 @@ const ClipFeed: React.FC = () => {
         userName: user.displayName || 'Utilizador',
         userImage: user.photoURL || '',
         createdAt: serverTimestamp(),
-        viewedBy: []
+        viewedBy: [],
       };
-
       const docRef = await addDoc(collection(db, 'stories'), newStoryData);
-
-      setStoriesByUser(prev => ({
+      setStoriesByUser((prev) => ({
         ...prev,
-        [user.uid]: {
-          id: docRef.id,
-          ...newStoryData,
-          createdAt: Timestamp.now()
-        } as StoryInfo
+        [user.uid]: { id: docRef.id, ...newStoryData, createdAt: Timestamp.now() } as StoryInfo,
       }));
-
       setStoryCaption('');
       setIsStoryModalOpen(false);
     } catch (error) {
-      console.error("Erro ao publicar história:", error);
-      alert("Ocorreu um erro ao publicar a história. Tenta novamente.");
+      console.error('Erro ao publicar história:', error);
     } finally {
       setUploadingStory(false);
     }
   };
 
-  useEffect(() => {
-    const fetchRealClips = async () => {
-      try {
-        const q = query(collection(db, 'clips'), orderBy('createdAt', 'desc'));
-        const querySnapshot = await getDocs(q);
-        let fetchedClips: ClipItem[] = querySnapshot.docs.map(docSnap => ({
-          id: docSnap.id,
-          ...docSnap.data()
-        } as ClipItem));
-
-        const uniquePublishers = [...new Set(fetchedClips.map(c => c.publisherId))];
-        const profilesMap: Record<string, any> = {};
-        
-        await Promise.all(uniquePublishers.map(async (uid) => {
-          if (!uid) return;
-          const snap = await getDoc(doc(db, 'users', uid));
-          if (snap.exists()) profilesMap[uid] = snap.data();
-        }));
-
-        fetchedClips = fetchedClips.map(clip => ({
-          ...clip,
-          authorName: profilesMap[clip.publisherId]?.name || profilesMap[clip.publisherId]?.displayName || clip.authorName || 'Utilizador',
-          authorImage: profilesMap[clip.publisherId]?.profileImage || profilesMap[clip.publisherId]?.photoURL || profilesMap[clip.publisherId]?.avatar || clip.authorImage || ''
-        }));
-
-        for (let i = fetchedClips.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [fetchedClips[i], fetchedClips[j]] = [fetchedClips[j], fetchedClips[i]];
-        }
-
-        if (targetClipId) {
-          const targetIndex = fetchedClips.findIndex(c => c.id === targetClipId);
-          if (targetIndex > -1) {
-            const [targetClip] = fetchedClips.splice(targetIndex, 1);
-            fetchedClips.unshift(targetClip);
-          }
-        }
-
-        setBaseClips(fetchedClips);
-      } catch (error) {
-        console.error("Erro ao carregar cortes:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    const fetchLatestStories = async () => {
-      try {
-        const q = query(collection(db, 'stories'), orderBy('createdAt', 'desc'));
-        const snap = await getDocs(q);
-        const latestByUser: Record<string, StoryInfo> = {};
-        snap.docs.forEach(d => {
-          const data = d.data();
-          const uid = data.userId;
-          if (uid && !latestByUser[uid]) {
-            latestByUser[uid] = { id: d.id, ...data } as StoryInfo;
-          }
-        });
-        setStoriesByUser(latestByUser);
-      } catch (error) {
-        console.error("Erro ao carregar histórias:", error);
-      }
-    };
-
-    fetchRealClips();
-    fetchLatestStories();
-
-    if (user) {
-      getDoc(doc(db, 'users', user.uid)).then(snap => {
-        if (snap.exists()) {
-          const data = snap.data();
-          setSavedClipIds(data.savedClips || []);
-          setFollowingUserIds(data.following || []);
-        }
-      });
-    }
-  }, [user, targetClipId]);
-
-  const clips = baseClips.length > 0
-    ? Array.from({ length: 5 }, (_, i) => baseClips.map((clip, idx) => ({
-        ...clip,
-        uniqueKey: `${clip.id}_loop_${i}_${idx}`
-      }))).flat()
-    : [];
-
-  const registerView = useCallback((clipId: string) => {
-    if (countedViewIds.current.has(clipId)) return;
-    countedViewIds.current.add(clipId);
-    const clipRef = doc(db, 'clips', clipId);
-
-    if (user) {
-      updateDoc(clipRef, { viewedBy: arrayUnion(user.uid) }).catch(() => {});
-      setBaseClips(prev => prev.map(c => {
-        if (c.id !== clipId) return c;
-        if ((c.viewedBy || []).includes(user.uid)) return c;
-        return { ...c, viewedBy: [...(c.viewedBy || []), user.uid] };
-      }));
-    } else {
-      let guestId = localStorage.getItem('bazar_guest_id');
-      if (!guestId) {
-        guestId = `guest_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-        localStorage.setItem('bazar_guest_id', guestId);
-      }
-      updateDoc(clipRef, { guestViewedBy: arrayUnion(guestId) }).catch(() => {});
-      setBaseClips(prev => prev.map(c => {
-        if (c.id !== clipId) return c;
-        if ((c.guestViewedBy || []).includes(guestId)) return c;
-        return { ...c, guestViewedBy: [...(c.guestViewedBy || []), guestId] };
-      }));
-    }
-  }, [user]);
-
-  const registerCompletion = useCallback((clipId: string) => {
-    if (countedCompletionIds.current.has(clipId)) return;
-    countedCompletionIds.current.add(clipId);
-    updateDoc(doc(db, 'clips', clipId), { completionsCount: increment(1) }).catch(() => {});
-  }, []);
-
-  const getRealViewsCount = (clip: ClipItem) => {
-    const real = (clip.viewedBy?.length || 0) + (clip.guestViewedBy?.length || 0);
-    return real > 0 ? real : (clip.viewsCount || 0);
-  };
-
-  useEffect(() => {
-    if (clips.length === 0) return;
-    const observerOptions = { root: containerRef.current, threshold: 0.7 };
-    const handleIntersection: IntersectionObserverCallback = (entries) => {
-      entries.forEach((entry) => {
-        const uniqueKey = entry.target.getAttribute('data-unique-key');
-        const clipId = entry.target.getAttribute('data-clip-id');
-        const indexStr = entry.target.getAttribute('data-index');
-        const videoElement = videoRefs.current[uniqueKey || ''];
-
-        if (entry.isIntersecting) {
-          if (indexStr !== null) setActiveClipIndex(parseInt(indexStr, 10));
-          if (videoElement) {
-            videoElement.currentTime = 0;
-            videoElement.play().catch(() => {});
-          }
-          if (clipId) registerView(clipId);
-        } else {
-          if (videoElement) {
-            videoElement.pause();
-          }
-        }
-      });
-    };
-    const observer = new IntersectionObserver(handleIntersection, observerOptions);
-    document.querySelectorAll('.clip-item-container').forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, [clips.length, registerView]);
-
-  const handleVideoTap = (uniqueKey: string) => {
-    const v = videoRefs.current[uniqueKey];
-    if (!v) return;
+  const handleMediaTap = (uniqueKey: string) => {
+    const media = mediaRefs.current[uniqueKey];
+    if (!soundEnabled) setSoundEnabled(true);
     if (!hasInteracted) setHasInteracted(true);
-    if (v.paused) {
-      v.play().catch(() => {});
+
+    if (media) {
+      if (media.paused) {
+        safelyPlayMedia(media).then((success) => {
+          if (success) setIsPaused(false);
+        });
+      } else {
+        safelyPauseMedia(media);
+        setIsPaused(true);
+      }
     } else {
-      v.pause();
+      setIsPaused(!isPaused);
     }
   };
 
   const goToProfile = (e: React.MouseEvent, publisherId: string) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!publisherId) return;
-    navigate(`/profile/${publisherId}`);
+    if (publisherId) navigate(`/profile/${publisherId}`);
   };
 
   const handleAvatarClick = async (e: React.MouseEvent, publisherId: string) => {
@@ -339,9 +620,9 @@ const ClipFeed: React.FC = () => {
       if (user) {
         try {
           await updateDoc(doc(db, 'stories', story.id), { viewedBy: arrayUnion(user.uid) });
-          setStoriesByUser(prev => ({
+          setStoriesByUser((prev) => ({
             ...prev,
-            [publisherId]: { ...story, viewedBy: [...(story.viewedBy || []), user.uid] }
+            [publisherId]: { ...story, viewedBy: [...(story.viewedBy || []), user.uid] },
           }));
         } catch (err) {}
       }
@@ -351,97 +632,199 @@ const ClipFeed: React.FC = () => {
   };
 
   const handleFollowUser = async (publisherId: string, e?: React.MouseEvent) => {
-    if (e) { e.preventDefault(); e.stopPropagation(); }
-    if (!user) return alert("Precisas de estar autenticado.");
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (!user) return alert('Precisas de estar autenticado para seguir.');
+
     const isFollowing = followingUserIds.includes(publisherId);
+
+    if (isFollowing) {
+      setFollowingUserIds((prev) => prev.filter((id) => id !== publisherId));
+      setBaseClips((prev) =>
+        prev.map((c) =>
+          c.publisherId === publisherId
+            ? { ...c, authorFollowersCount: Math.max(0, (c.authorFollowersCount || 0) - 1) }
+            : c
+        )
+      );
+    } else {
+      setFollowingUserIds((prev) => [...prev, publisherId]);
+      setBaseClips((prev) =>
+        prev.map((c) =>
+          c.publisherId === publisherId
+            ? { ...c, authorFollowersCount: (c.authorFollowersCount || 0) + 1 }
+            : c
+        )
+      );
+    }
+
     try {
-      const currentUserRef = doc(db, 'users', user.uid);
-      const publisherUserRef = doc(db, 'users', publisherId);
-      if (isFollowing) {
-        setFollowingUserIds(prev => prev.filter(id => id !== publisherId));
-        await updateDoc(currentUserRef, { following: arrayRemove(publisherId) });
-        await updateDoc(publisherUserRef, { followersCount: increment(-1) }).catch(() => {});
-      } else {
-        setFollowingUserIds(prev => [...prev, publisherId]);
-        await updateDoc(currentUserRef, { following: arrayUnion(publisherId) });
-        await updateDoc(publisherUserRef, { followersCount: increment(1) }).catch(() => {});
-        setBaseClips(prev => prev.map(c => c.publisherId === publisherId ? { ...c, authorFollowersCount: (c.authorFollowersCount || 0) + 1 } : c));
+      await toggleFollowUser(user.uid, publisherId, isFollowing);
+      if (!isFollowing) {
+        await triggerSocialNotification(
+          publisherId,
+          'follow',
+          user.uid,
+          user.displayName || 'Utilizador',
+          user.photoURL || ''
+        );
       }
-    } catch (err) { console.error("Erro:", err); }
+    } catch (err) {
+      console.error('Erro ao sincronizar follow:', err);
+    }
   };
 
   const handleLike = async (clip: ClipItem) => {
-    if (!user) return alert("Precisas de estar autenticado.");
-    const clipRef = doc(db, 'clips', clip.id);
+    if (!user) return alert('Precisas de estar autenticado.');
     const userLiked = clip.likedBy?.includes(user.uid);
+    const clipRef = doc(db, 'clips', clip.id);
+    const likeSubRef = doc(db, 'clips', clip.id, 'likes', user.uid);
+
     try {
       if (userLiked) {
+        setBaseClips((prev) =>
+          prev.map((c) =>
+            c.id === clip.id ? { ...c, likedBy: c.likedBy?.filter((id) => id !== user.uid) } : c
+          )
+        );
         await updateDoc(clipRef, { likedBy: arrayRemove(user.uid) });
-        setBaseClips(prev => prev.map(c => c.id === clip.id ? { ...c, likedBy: c.likedBy?.filter(id => id !== user.uid) } : c));
+        await deleteDoc(likeSubRef).catch(() => {});
       } else {
+        setBaseClips((prev) =>
+          prev.map((c) =>
+            c.id === clip.id ? { ...c, likedBy: [...(c.likedBy || []), user.uid] } : c
+          )
+        );
         await updateDoc(clipRef, { likedBy: arrayUnion(user.uid) });
-        setBaseClips(prev => prev.map(c => c.id === clip.id ? { ...c, likedBy: [...(c.likedBy || []), user.uid] } : c));
+        await setDoc(likeSubRef, { userId: user.uid, createdAt: serverTimestamp() }).catch(() => {});
+
+        if (clip.publisherId !== user.uid) {
+          await triggerSocialNotification(
+            clip.publisherId,
+            'clip_like',
+            user.uid,
+            user.displayName || 'Utilizador',
+            user.photoURL || '',
+            { clipId: clip.id }
+          );
+        }
       }
-    } catch (err) { console.error("Erro no gosto:", err); }
+    } catch (err) {
+      console.error('Erro no like:', err);
+    }
   };
 
   const handleSaveClip = async (clip: ClipItem) => {
-    if (!user) return alert("Precisas de estar autenticado.");
+    if (!user) return alert('Precisas de estar autenticado.');
+    const isSaved = savedClipIds.includes(clip.id);
     const userRef = doc(db, 'users', user.uid);
     const clipRef = doc(db, 'clips', clip.id);
-    const isSaved = savedClipIds.includes(clip.id);
-    
+    const userSaveRef = doc(db, 'users', user.uid, 'savedClips', clip.id);
+
     try {
       if (isSaved) {
+        setSavedClipIds((prev) => prev.filter((id) => id !== clip.id));
         await updateDoc(userRef, { savedClips: arrayRemove(clip.id) });
         await updateDoc(clipRef, { savedBy: arrayRemove(user.uid) });
-        setSavedClipIds(prev => prev.filter(id => id !== clip.id));
-        setBaseClips(prev => prev.map(c => c.id === clip.id ? { ...c, savedBy: c.savedBy?.filter(id => id !== user.uid) } : c));
+        await deleteDoc(userSaveRef).catch(() => {});
       } else {
+        setSavedClipIds((prev) => [...prev, clip.id]);
         await updateDoc(userRef, { savedClips: arrayUnion(clip.id) });
         await updateDoc(clipRef, { savedBy: arrayUnion(user.uid) });
-        setSavedClipIds(prev => [...prev, clip.id]);
-        setBaseClips(prev => prev.map(c => c.id === clip.id ? { ...c, savedBy: [...(c.savedBy || []), user.uid] } : c));
+        await setDoc(userSaveRef, { timestamp: serverTimestamp() }).catch(() => {});
       }
-    } catch (err) { console.error("Erro ao guardar:", err); }
+    } catch (err) {}
   };
 
-  const copyClipLink = async (clip: ClipItem, feedback: string = "Link copiado!") => {
+  const copyClipLink = async (clip: ClipItem, feedback: string = 'Link copiado!') => {
     const shareUrl = `${window.location.origin}/clips?clip=${clip.id}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       showShareToast(feedback);
     } catch (err) {
-      showShareToast("Não foi possível copiar o link.");
+      showShareToast('Não foi possível copiar o link.');
     }
   };
 
   const handleNativeShare = async (clip: ClipItem) => {
     const shareUrl = `${window.location.origin}/clips?clip=${clip.id}`;
-    const shareData = { title: `${clip.title} — Bazar TV`, text: `Vê este corte de ${clip.authorName || 'um utilizador'}: ${clip.title}`, url: shareUrl };
+    const shareData = {
+      title: `${clip.title} — Bazar TV`,
+      text: `Vê este corte: ${clip.title}`,
+      url: shareUrl,
+    };
     try {
-      if (navigator.share) {
-        await navigator.share(shareData);
-      } else {
-        await copyClipLink(clip);
-      }
+      if (navigator.share) await navigator.share(shareData);
+      else copyClipLink(clip);
     } catch (err) {}
   };
 
-  const handleShareTargetClick = (target: ShareTarget, clip: ClipItem) => {
-    const shareUrl = `${window.location.origin}/clips?clip=${clip.id}`;
-    const shareText = `Vê este corte de ${clip.authorName || 'um utilizador'} na Bazar TV: ${clip.title}`;
-    if (target.copyOnly || !target.buildUrl) {
-      copyClipLink(clip, `Link copiado! Cola-o numa nova publicação do ${target.name}.`);
+  const handleDownloadWithBumper = async (clip: ClipItem) => {
+    if (!clip.videoUrl) return showShareToast('Vídeo indisponível para download.');
+    try {
+      setIsDownloading(true);
+      setDownloadProgress(10);
+      showShareToast('A gerar vídeo com vinheta Bazar TV...');
+
+      await downloadVideoWithBumper({
+        videoUrl: clip.videoUrl,
+        authorName: clip.authorName || 'Membro Bazar',
+        title: clip.title || 'Corte Bazar TV',
+        onProgress: (progress) => setDownloadProgress(progress),
+      });
+
+      showShareToast('Download concluído com sucesso!');
+    } catch (err) {
+      console.error('Erro no download FFmpeg:', err);
+      showShareToast('Erro ao processar vinheta. A descarregar original...');
+      window.open(clip.videoUrl, '_blank');
+    } finally {
+      setIsDownloading(false);
+      setDownloadProgress(0);
+      setShareTargetClip(null);
+    }
+  };
+
+  const handlePhotoTouchStart = (e: React.TouchEvent, clipId: string) => {
+    touchStartXRef.current = e.touches[0].clientX;
+    touchDeltaXRef.current = 0;
+    draggingClipIdRef.current = clipId;
+  };
+
+  const handlePhotoTouchMove = (e: React.TouchEvent, clip: ClipItem) => {
+    if (draggingClipIdRef.current !== clip.id) return;
+    const total = clip.imageUrls?.length || 1;
+    if (total <= 1) return;
+    const delta = e.touches[0].clientX - touchStartXRef.current;
+    touchDeltaXRef.current = delta;
+    setDragState({ clipId: clip.id, offsetPx: delta });
+  };
+
+  const handlePhotoTouchEnd = (clip: ClipItem) => {
+    if (draggingClipIdRef.current !== clip.id) {
+      draggingClipIdRef.current = null;
+      setDragState(null);
       return;
     }
-    window.open(target.buildUrl(shareUrl, shareText), '_blank', 'noopener,noreferrer');
+    const total = clip.imageUrls?.length || 1;
+    const current = photoIndexes[clip.id] || 0;
+    const delta = touchDeltaXRef.current;
+    let next = current;
+    if (delta <= -SWIPE_THRESHOLD_PX && current < total - 1) next = current + 1;
+    else if (delta >= SWIPE_THRESHOLD_PX && current > 0) next = current - 1;
+    if (next !== current) setPhotoIndexes((prev) => ({ ...prev, [clip.id]: next }));
+    draggingClipIdRef.current = null;
+    touchDeltaXRef.current = 0;
+    setDragState(null);
   };
 
   if (loading) {
     return (
-      <div className="fixed inset-0 z-40 bg-zinc-950 flex items-center justify-center text-white">
-        <div className="w-8 h-8 border-4 border-red-600 border-t-transparent rounded-full animate-spin" />
+      <div className="fixed inset-0 z-40 bg-zinc-950 flex flex-col items-center justify-center text-white">
+        <div className="w-10 h-10 border-4 border-red-600 border-t-transparent rounded-full animate-spin" />
+        <span className="mt-3 text-xs font-bold text-zinc-400">A carregar Bazar TV...</span>
       </div>
     );
   }
@@ -451,7 +834,10 @@ const ClipFeed: React.FC = () => {
       <div className="fixed inset-0 z-40 bg-zinc-950 text-white flex flex-col items-center justify-center p-6 text-center">
         <Sparkles size={40} className="text-red-500 mb-3 animate-pulse" />
         <h2 className="text-lg font-black mb-2">Sem cortes disponíveis</h2>
-        <button onClick={(e) => goToProfile(e, user?.uid || '')} className="bg-red-600 text-white font-bold text-xs px-5 py-3 rounded-xl mt-3">
+        <button
+          onClick={(e) => goToProfile(e, user?.uid || '')}
+          className="bg-red-600 text-white font-bold text-xs px-5 py-3 rounded-xl mt-3"
+        >
           Ir Para O Meu Perfil
         </button>
       </div>
@@ -459,8 +845,14 @@ const ClipFeed: React.FC = () => {
   }
 
   return (
-    <div ref={containerRef} className="fixed inset-0 z-40 w-full h-[100dvh] overflow-y-scroll snap-y snap-mandatory bg-black text-white scrollbar-none">
-
+    <div
+      ref={containerRef}
+      className="fixed inset-0 z-40 w-screen h-[100dvh] overflow-y-scroll snap-y snap-mandatory bg-black text-white scrollbar-none select-none"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+      }}
+    >
       {clips.map((clip, idx) => {
         const isLiked = user ? clip.likedBy?.includes(user.uid) : false;
         const isSaved = savedClipIds.includes(clip.id);
@@ -468,170 +860,385 @@ const ClipFeed: React.FC = () => {
         const isFollowing = followingUserIds.includes(clip.publisherId);
         const story = storiesByUser[clip.publisherId];
         const hasUnseenStory = story && (!user || !(story.viewedBy || []).includes(user.uid));
-        const shouldLoadVideo = Math.abs(activeClipIndex - idx) <= 2;
+
+        const distance = Math.abs(activeClipIndex - idx);
+        const isActive = distance === 0;
+        const isRendered = distance <= 3;
+        const shouldLoadMedia = distance <= 3;
+
+        const playbackPolicy = getPlaybackPolicy(
+          isActive ? 'active' : 'nearby',
+          isActive,
+          soundEnabled
+        );
+        const isBuffering = bufferingClips[clip.id] || false;
+
+        if (!isRendered) {
+          return (
+            <div
+              key={clip.uniqueKey}
+              data-unique-key={clip.uniqueKey}
+              data-clip-id={clip.id}
+              data-index={idx}
+              className="clip-item-container h-[100dvh] w-full snap-start bg-zinc-950"
+            />
+          );
+        }
+
+        const hasPhotos = clip.imageUrls && clip.imageUrls.length > 0;
+        const totalPhotos = clip.imageUrls?.length || 0;
+        const currentPhotoIdx = photoIndexes[clip.id] || 0;
+        const activePhotoUrl = hasPhotos ? clip.imageUrls![currentPhotoIdx] : '';
+        const isDraggingThisClip = dragState?.clipId === clip.id;
+        const dragOffsetPx = isDraggingThisClip ? dragState!.offsetPx : 0;
+        const isAudioTrackPresent = Boolean(clip.audioTrackUrl);
 
         return (
-          <div key={clip.uniqueKey} data-unique-key={clip.uniqueKey} data-clip-id={clip.id} data-index={idx} className="clip-item-container h-[100dvh] w-full snap-start relative flex items-center justify-center bg-zinc-950 overflow-hidden">
-
-            {shouldLoadVideo ? (
-              <video
-                ref={(el) => (videoRefs.current[clip.uniqueKey!] = el)}
-                src={clip.videoUrl}
-                className="h-full w-full object-cover absolute inset-0 cursor-pointer"
-                loop
-                playsInline
-                preload="metadata"
-                muted={!hasInteracted}
-                onEnded={() => registerCompletion(clip.id)}
-                onClick={() => handleVideoTap(clip.uniqueKey!)}
-              />
+          <div
+            key={clip.uniqueKey}
+            data-unique-key={clip.uniqueKey}
+            data-clip-id={clip.id}
+            data-index={idx}
+            className="clip-item-container h-[100dvh] w-full snap-start relative flex items-center justify-center bg-zinc-950 overflow-hidden"
+            onTouchStart={handleTouchStartOrMouseDown}
+            onTouchEnd={handleTouchEndOrMouseUp}
+            onMouseDown={handleTouchStartOrMouseDown}
+            onMouseUp={handleTouchEndOrMouseUp}
+          >
+            {!shouldLoadMedia ? (
+              <div className="absolute inset-0 w-full h-full bg-zinc-950 overflow-hidden">
+                <div
+                  className="absolute inset-0 bg-cover bg-center opacity-30 blur-2xl scale-110 pointer-events-none"
+                  style={{
+                    backgroundImage: `url(${
+                      clip.coverUrl || clip.imageUrls?.[0] || clip.authorImage || ''
+                    })`,
+                  }}
+                />
+              </div>
+            ) : clip.isTextPost ? (
+              <div
+                className={`absolute inset-0 w-full h-full flex items-center justify-center p-8 ${
+                  clip.bgColor || 'bg-gradient-to-br from-red-600 to-black'
+                } cursor-pointer`}
+                onClick={() => handleMediaTap(clip.uniqueKey!)}
+              >
+                <p className="text-white text-xl sm:text-2xl font-black text-center leading-relaxed drop-shadow-md">
+                  {clip.description}
+                </p>
+              </div>
             ) : (
-              <div className="h-full w-full bg-zinc-900 animate-pulse absolute inset-0" />
-            )}
-
-            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-transparent to-black/85 pointer-events-none" />
-
-            {/* BLOCO ESQUERDO: Perfil, Legenda e Áudio Subidos Acima (blindado contra toque no vídeo) */}
-            <div className="absolute bottom-24 left-4 right-20 z-50 space-y-2.5 pointer-events-auto">
-              <div className="flex items-center gap-2 w-fit">
-                
-                {/* 1. ÁREA DO AVATAR (Lógica de Story + Mais azul ou Mais branco) */}
-                <div onClick={(e) => handleAvatarClick(e, clip.publisherId)} className="relative cursor-pointer">
-                  <div className={`w-10 h-10 rounded-full overflow-hidden bg-zinc-800 shadow-md ${hasUnseenStory ? 'ring-2 ring-red-500' : 'border border-white/20'}`}>
-                    {clip.authorImage ? (
-                      <img src={clip.authorImage} alt={clip.authorName} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center font-bold text-white bg-zinc-800 text-sm">
-                        {clip.authorName ? clip.authorName.charAt(0).toUpperCase() : '?'}
+              <div
+                className="absolute inset-0 w-full h-full"
+                onClick={() => handleMediaTap(clip.uniqueKey!)}
+              >
+                {hasPhotos ? (
+                  <div className="absolute inset-0 w-full h-full bg-zinc-950 overflow-hidden">
+                    {isAudioTrackPresent && (
+                      <audio
+                        ref={(el) => {
+                          mediaRefs.current[clip.uniqueKey!] = el;
+                        }}
+                        src={clip.audioTrackUrl}
+                        loop
+                        preload={isActive ? 'auto' : 'metadata'}
+                        muted={!soundEnabled || !isActive}
+                      />
+                    )}
+                    <div
+                      className="absolute inset-0 bg-cover bg-center opacity-30 filter blur-xl scale-110 pointer-events-none transition-[background-image] duration-500"
+                      style={{ backgroundImage: `url(${activePhotoUrl})` }}
+                    />
+                    <div
+                      className="absolute inset-x-0 bottom-0 flex items-center overflow-hidden touch-pan-y"
+                      style={{ top: `${PHOTO_TOP_OFFSET_PX}px` }}
+                      onTouchStart={(e) => handlePhotoTouchStart(e, clip.id)}
+                      onTouchMove={(e) => handlePhotoTouchMove(e, clip)}
+                      onTouchEnd={() => handlePhotoTouchEnd(clip)}
+                    >
+                      <div
+                        className={`flex h-full w-full ${
+                          isDraggingThisClip ? '' : 'transition-transform duration-300 ease-out'
+                        }`}
+                        style={{
+                          transform: `translateX(calc(-${currentPhotoIdx * 100}% + ${dragOffsetPx}px))`,
+                        }}
+                      >
+                        {clip.imageUrls!.map((url, pIdx) => (
+                          <div
+                            key={pIdx}
+                            className="w-full h-full flex-shrink-0 flex items-center justify-center px-2"
+                          >
+                            <img
+                              src={url}
+                              alt=""
+                              className="max-h-full w-full object-contain select-none pointer-events-none"
+                              draggable={false}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    {totalPhotos > 1 && !isImmersiveMode && (
+                      <div className="absolute bottom-32 inset-x-0 flex justify-center items-center gap-1.5 z-30 pointer-events-none">
+                        {clip.imageUrls!.map((_, pIdx) => (
+                          <div
+                            key={pIdx}
+                            className={`h-1.5 rounded-full transition-all ${
+                              currentPhotoIdx === pIdx ? 'w-6 bg-red-500' : 'w-1.5 bg-white/40'
+                            }`}
+                          />
+                        ))}
                       </div>
                     )}
                   </div>
-                  {isOwnAccount ? (
-                    <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); setIsStoryModalOpen(true); }} className="absolute -bottom-1 -right-1 bg-blue-600 text-white rounded-full p-0.5 shadow-md border border-black/50">
-                      <Plus size={10} strokeWidth={3} />
-                    </button>
-                  ) : !isFollowing && (
-                    <button onClick={(e) => handleFollowUser(clip.publisherId, e)} className="absolute -bottom-1 -right-1 bg-white text-black rounded-full p-0.5 shadow-md border border-black/20">
-                      <Plus size={10} strokeWidth={3} />
-                    </button>
-                  )}
-                </div>
+                ) : (
+                  <div className="absolute inset-0 w-full h-full bg-zinc-950 overflow-hidden">
+                    {/* Capa de fundo mantida durante o carregamento (Evita ecrã preto) */}
+                    <div
+                      className="absolute inset-0 bg-cover bg-center opacity-40 blur-2xl scale-110 pointer-events-none transition-opacity duration-500"
+                      style={{
+                        backgroundImage: `url(${
+                          clip.coverUrl || clip.imageUrls?.[0] || clip.authorImage || ''
+                        })`,
+                      }}
+                    />
 
-                {/* 2. ÁREA DO NOME (Leva direto ao User ID via perfil) */}
-                <div onClick={(e) => goToProfile(e, clip.publisherId)} className="cursor-pointer py-1">
-                  <div className="flex items-center gap-1">
-                    <span className="font-bold text-[15px] drop-shadow-md hover:underline">{clip.authorName || 'Utilizador'}</span>
-                    <ShieldCheck size={14} className="text-red-500" />
+                    <video
+                      ref={(el) => {
+                        mediaRefs.current[clip.uniqueKey!] = el;
+                      }}
+                      src={`${clip.videoUrl}#t=0.001`}
+                      poster={clip.coverUrl || clip.imageUrls?.[0] || ''}
+                      className="h-full w-full object-cover sm:object-contain absolute inset-0 cursor-pointer z-10"
+                      loop
+                      playsInline
+                      preload={isActive ? 'auto' : 'metadata'}
+                      muted={!soundEnabled || !isActive || playbackPolicy.muted}
+                      onWaiting={() => setBufferingClips((prev) => ({ ...prev, [clip.id]: true }))}
+                      onPlaying={() => setBufferingClips((prev) => ({ ...prev, [clip.id]: false }))}
+                      onCanPlay={() => setBufferingClips((prev) => ({ ...prev, [clip.id]: false }))}
+                      onEnded={() => registerCompletion(clip.id)}
+                    />
+
+                    {/* Loader de Buffering TikTok Style */}
+                    {isBuffering && isActive && (
+                      <div className="absolute inset-0 flex items-center justify-center z-20 bg-black/20 pointer-events-none">
+                        <Loader2 size={36} className="text-red-500 animate-spin drop-shadow-lg" />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isActive && isPaused && !isImmersiveMode && !isBuffering && (
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
+                    <div className="bg-black/40 p-5 rounded-full backdrop-blur-md animate-fade-in shadow-2xl border border-white/10">
+                      <Play size={50} className="text-white opacity-90 ml-2" fill="white" />
+                    </div>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/90 pointer-events-none z-20" />
+              </div>
+            )}
+
+            {shouldLoadMedia && !isImmersiveMode && (
+              <>
+                <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] left-4 right-20 z-50 space-y-2 pointer-events-auto">
+                  <div className="flex items-center gap-2 w-fit">
+                    <div
+                      onClick={(e) => handleAvatarClick(e, clip.publisherId)}
+                      className="relative cursor-pointer z-50 pointer-events-auto"
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-full overflow-hidden bg-zinc-800 shadow-md ${
+                          hasUnseenStory ? 'ring-2 ring-red-500' : 'border border-white/20'
+                        }`}
+                      >
+                        {clip.authorImage ? (
+                          <img
+                            src={clip.authorImage}
+                            alt={clip.authorName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center font-bold text-white bg-zinc-800 text-sm">
+                            {clip.authorName ? clip.authorName.charAt(0).toUpperCase() : '?'}
+                          </div>
+                        )}
+                      </div>
+
+                      {isOwnAccount ? (
+                        <button
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsStoryModalOpen(true);
+                          }}
+                          className="absolute -bottom-1 -right-1 bg-blue-600 text-white rounded-full p-0.5 shadow-md border border-black/50 pointer-events-auto"
+                        >
+                          <Plus size={10} strokeWidth={3} />
+                        </button>
+                      ) : (
+                        !isFollowing && (
+                          <button
+                            onClick={(e) => handleFollowUser(clip.publisherId, e)}
+                            className="absolute -bottom-1 -right-1 bg-white text-black rounded-full p-0.5 shadow-md border border-black/20 hover:scale-110 transition-transform pointer-events-auto"
+                          >
+                            <Plus size={10} strokeWidth={3} />
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    <div
+                      onClick={(e) => goToProfile(e, clip.publisherId)}
+                      className="cursor-pointer py-1 z-50 pointer-events-auto"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span className="font-bold text-[15px] drop-shadow-md hover:underline">
+                          {clip.authorName || 'Utilizador'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 pr-2 pointer-events-auto">
+                    <h2 className="font-bold text-sm text-white drop-shadow-md">{clip.title}</h2>
+                    <p className="text-[13px] text-zinc-300 drop-shadow-md line-clamp-2">
+                      {clip.description}
+                    </p>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-1 pr-2">
-                <h2 className="font-bold text-sm text-white drop-shadow-md">{clip.title}</h2>
-                <p className="text-[13px] text-zinc-300 drop-shadow-md line-clamp-2">{clip.description}</p>
-              </div>
+                <div className="absolute right-3 bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] z-40 flex flex-col items-center gap-4 pointer-events-auto">
+                  <button
+                    onClick={() => handleLike(clip)}
+                    className="flex flex-col items-center gap-1 group"
+                  >
+                    <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
+                      <Heart size={26} className={isLiked ? 'fill-red-500 text-red-500' : ''} />
+                    </div>
+                    <span className="text-[12px] font-bold drop-shadow-md">
+                      {clip.likedBy?.length || 0}
+                    </span>
+                  </button>
 
-              {/* Bloco de Áudio detetável / recomendável elevado e visível */}
-              <div className="flex items-center gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5 text-[11px] text-white font-medium bg-white/15 backdrop-blur-md px-3 py-1 rounded-full w-fit border border-white/10">
-                  <Music size={12} className="text-red-400 animate-pulse" />
-                  <span>Áudio Original • Detetável</span>
+                  <button
+                    onClick={() => setOpenCommentsForClipId(clip.id)}
+                    className="flex flex-col items-center gap-1 group"
+                  >
+                    <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
+                      <MessageCircle size={26} />
+                    </div>
+                    <span className="text-[12px] font-bold drop-shadow-md">
+                      {clip.commentsCount || 0}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => handleSaveClip(clip)}
+                    className="flex flex-col items-center gap-1 group"
+                  >
+                    <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
+                      <Bookmark size={24} className={isSaved ? 'fill-white' : ''} />
+                    </div>
+                    <span className="text-[12px] font-bold drop-shadow-md">
+                      {clip.savedBy?.length || 0}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setShareTargetClip(clip)}
+                    className="flex flex-col items-center gap-1 group"
+                  >
+                    <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
+                      <Share2 size={24} />
+                    </div>
+                    <span className="text-[12px] font-bold drop-shadow-md">Partilhar</span>
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedAudioClip(clip);
+                    }}
+                    className="relative w-11 h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-800 to-black p-1 border border-zinc-700 shadow-xl flex items-center justify-center animate-spin duration-[4000ms] active:scale-90 transition-transform mt-2 cursor-pointer"
+                  >
+                    <div className="w-full h-full rounded-full border border-dashed border-zinc-600 flex items-center justify-center bg-zinc-950">
+                      <Music size={14} className="text-red-500" />
+                    </div>
+                    <div className="absolute w-3.5 h-3.5 rounded-full bg-red-600 border border-white" />
+                  </button>
                 </div>
-              </div>
-            </div>
-
-            {/* BLOCO DIREITO: Interações subidas em harmonia (z-40 / pointer-events-auto) */}
-            <div className="absolute right-3 bottom-28 z-40 flex flex-col items-center gap-5 pointer-events-auto">
-              <button onClick={() => handleLike(clip)} className="flex flex-col items-center gap-1 group">
-                <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
-                  <Heart size={26} className={isLiked ? 'fill-red-500 text-red-500' : ''} />
-                </div>
-                <span className="text-[12px] font-bold drop-shadow-md">{clip.likedBy?.length || 0}</span>
-              </button>
-
-              <button onClick={() => setOpenCommentsForClipId(clip.id)} className="flex flex-col items-center gap-1 group">
-                <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
-                  <MessageCircle size={26} />
-                </div>
-                <span className="text-[12px] font-bold drop-shadow-md">{clip.commentsCount || 0}</span>
-              </button>
-
-              <button onClick={() => handleSaveClip(clip)} className="flex flex-col items-center gap-1 group">
-                <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
-                  <Bookmark size={24} className={isSaved ? 'fill-white' : ''} />
-                </div>
-                <span className="text-[12px] font-bold drop-shadow-md">{clip.savedBy?.length || 0}</span>
-              </button>
-
-              <button onClick={() => setShareTargetClip(clip)} className="flex flex-col items-center gap-1 group">
-                <div className="p-2.5 rounded-full bg-black/40 backdrop-blur-md text-white shadow-lg transition-transform hover:scale-110">
-                  <Share2 size={24} />
-                </div>
-                <span className="text-[12px] font-bold drop-shadow-md">Partilhar</span>
-              </button>
-            </div>
+              </>
+            )}
           </div>
         );
       })}
 
-      {/* MODAL COMENTÁRIOS */}
+      {loadingMore && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[300]">
+          <Loader2 size={24} className="text-white animate-spin drop-shadow-lg" />
+        </div>
+      )}
+
+      <AudioDetailsModal
+        isOpen={!!selectedAudioClip}
+        onClose={() => setSelectedAudioClip(null)}
+        audioInfo={{
+          title: selectedAudioClip?.title || 'Música Comercial / Original',
+          artist: selectedAudioClip?.authorName || 'Membro Bazar',
+          url: selectedAudioClip?.audioTrackUrl || selectedAudioClip?.videoUrl,
+          coverUrl: selectedAudioClip?.imageUrls?.[0] || selectedAudioClip?.authorImage,
+        }}
+        isDay={isDay}
+        onUseSound={(audioUrl: string, audioTitle: string) => {
+          setSelectedAudioClip(null);
+          setSelectedSoundToPublish({ url: audioUrl, title: audioTitle });
+          setIsImmersivePublishOpen(true);
+        }}
+      />
+
+      <ImmersivePublishModal
+        isOpen={isImmersivePublishOpen}
+        onClose={() => {
+          setIsImmersivePublishOpen(false);
+          setSelectedSoundToPublish(null);
+        }}
+        currentUser={user}
+        onShowToast={showShareToast}
+        initialAudioUrl={selectedSoundToPublish?.url}
+        initialAudioName={selectedSoundToPublish?.title}
+        initialStep="photos-details"
+      />
+
+      <ClipShareModal
+        isOpen={!!shareTargetClip}
+        onClose={() => setShareTargetClip(null)}
+        clip={shareTargetClip}
+        onDownload={handleDownloadWithBumper}
+        isDownloading={isDownloading}
+        downloadProgress={downloadProgress}
+        onCopyLink={(c) => copyClipLink(c)}
+        onNativeShare={(c) => handleNativeShare(c)}
+      />
+
       {openCommentsForClipId && (
         <CommentsPanel
           clipId={openCommentsForClipId}
-          initialCommentsCount={baseClips.find(c => c.id === openCommentsForClipId)?.commentsCount || 0}
+          initialCommentsCount={
+            baseClips.find((c) => c.id === openCommentsForClipId)?.commentsCount || 0
+          }
           onClose={() => setOpenCommentsForClipId(null)}
-          onCommentsCountChange={(id: string, newCount: number) => 
-            setBaseClips(prev => prev.map(c => c.id === id ? { ...c, commentsCount: newCount } : c))
+          onCommentsCountChange={(id: string, newCount: number) =>
+            setBaseClips((prev) =>
+              prev.map((c) => (c.id === id ? { ...c, commentsCount: newCount } : c))
+            )
           }
         />
       )}
 
-      {/* MODAL DE PARTILHA RÁPIDA */}
-      {shareTargetClip && (
-        <div className="fixed inset-0 z-[140] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center pointer-events-auto" onClick={() => setShareTargetClip(null)}>
-          <div className="bg-zinc-900 border border-zinc-800 w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Share2 size={18} className="text-red-500" />
-                <h3 className="font-black text-sm text-white">Partilhar Corte</h3>
-              </div>
-              <button onClick={() => setShareTargetClip(null)} className="text-zinc-400 hover:text-white" aria-label="Fechar"><X size={18} /></button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {SHARE_TARGETS.map(target => (
-                <button
-                  key={target.name}
-                  onClick={() => handleShareTargetClick(target, shareTargetClip)}
-                  className="flex flex-col items-center gap-1.5 group"
-                >
-                  <div className={`w-12 h-12 rounded-full flex items-center justify-center text-white font-black text-sm shadow-lg transition-transform group-active:scale-90 ${target.colorClass}`}>
-                    {target.name.charAt(0)}
-                  </div>
-                  <span className="text-[10px] font-medium text-zinc-300">{target.name}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                onClick={() => copyClipLink(shareTargetClip)}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-zinc-800 text-white hover:bg-zinc-700"
-              >
-                <Link2 size={14} /> Copiar Link
-              </button>
-              <button
-                onClick={() => handleNativeShare(shareTargetClip)}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-red-600 text-white hover:bg-red-700"
-              >
-                <Send size={14} /> Mais Opções
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TOAST DE PARTILHA */}
       {shareToast && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[500] bg-white text-black px-5 py-2.5 rounded-full shadow-2xl flex items-center gap-2 text-xs font-bold max-w-[85vw] text-center">
           <CheckCircle2 size={15} className="text-green-600 shrink-0" />
@@ -639,16 +1246,26 @@ const ClipFeed: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL DE CRIAÇÃO DE STORY */}
       {isStoryModalOpen && (
-        <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto" onClick={() => setIsStoryModalOpen(false)}>
-          <div className="bg-zinc-900 border border-zinc-800 w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto"
+          onClick={() => setIsStoryModalOpen(false)}
+        >
+          <div
+            className="bg-zinc-900 border border-zinc-800 w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
                 <Camera size={18} className="text-red-500" />
                 <h3 className="font-black text-sm text-white">Criar Nova História</h3>
               </div>
-              <button onClick={() => setIsStoryModalOpen(false)} className="text-zinc-400 hover:text-white"><X size={18} /></button>
+              <button
+                onClick={() => setIsStoryModalOpen(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
             </div>
             <textarea
               value={storyCaption}
@@ -657,7 +1274,12 @@ const ClipFeed: React.FC = () => {
               className="w-full bg-zinc-800 border border-zinc-700 rounded-xl p-3 text-xs text-white outline-none focus:border-red-600 h-24 resize-none"
             />
             <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setIsStoryModalOpen(false)} className="px-4 py-2 rounded-xl text-xs font-bold bg-zinc-800 text-zinc-400 hover:text-white">Cancelar</button>
+              <button
+                onClick={() => setIsStoryModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-zinc-800 text-zinc-400 hover:text-white"
+              >
+                Cancelar
+              </button>
               <button
                 onClick={handlePublishStory}
                 disabled={uploadingStory || !storyCaption.trim()}
@@ -670,15 +1292,30 @@ const ClipFeed: React.FC = () => {
         </div>
       )}
 
-      {/* VISUALIZADOR DE STORY */}
       {activeStoryView && (
-        <div className="fixed inset-0 z-[130] bg-black flex items-center justify-center pointer-events-auto" onClick={() => setActiveStoryView(null)}>
+        <div
+          className="fixed inset-0 z-[130] bg-black flex items-center justify-center pointer-events-auto"
+          onClick={() => setActiveStoryView(null)}
+        >
           <div className="w-full max-w-sm h-[80vh] bg-gradient-to-br from-zinc-900 to-black rounded-2xl border border-zinc-800 flex flex-col p-6 relative">
-            <button onClick={() => setActiveStoryView(null)} className="absolute top-4 right-4 text-white/80 hover:text-white"><X size={22} /></button>
+            <button
+              onClick={() => setActiveStoryView(null)}
+              className="absolute top-4 right-4 text-white/80 hover:text-white"
+            >
+              <X size={22} />
+            </button>
             <div className="flex-1 flex items-center justify-center">
-              <p className="text-white text-lg font-bold text-center leading-relaxed">{activeStoryView.caption}</p>
+              <p className="text-white text-lg font-bold text-center leading-relaxed">
+                {activeStoryView.caption}
+              </p>
             </div>
-            <button onClick={(e) => { setActiveStoryView(null); goToProfile(e, activeStoryView.userId); }} className="mt-4 bg-red-600 hover:bg-red-700 text-white font-bold text-xs py-3 rounded-xl">
+            <button
+              onClick={(e) => {
+                setActiveStoryView(null);
+                goToProfile(e, activeStoryView.userId);
+              }}
+              className="mt-4 bg-red-600 hover:bg-red-700 text-white font-bold text-xs py-3 rounded-xl"
+            >
               Ver Perfil
             </button>
           </div>

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { X, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
-import { auth, db } from '../../../shared/services/firebase'; 
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import React, { useState, useEffect } from 'react';
+import { X, Loader2, AlertCircle, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
+import { auth, db } from '../../../shared/services/firebase';
+import { createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 
 interface RegisterModalProps {
@@ -10,18 +10,35 @@ interface RegisterModalProps {
   onSwitchToLogin: () => void;
 }
 
+const useTimeBasedTheme = (): boolean => {
+  const [isDayTime, setIsDayTime] = useState<boolean>(true);
+  useEffect(() => {
+    const checkTime = () => {
+      const hour = new Date().getHours();
+      setIsDayTime(hour >= 6 && hour < 19);
+    };
+    checkTime();
+    const interval = setInterval(checkTime, 60000);
+    return () => clearInterval(interval);
+  }, []);
+  return isDayTime;
+};
+
 const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }: RegisterModalProps) => {
+  const isDay = useTimeBasedTheme();
+
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
-  // Olhinhos da Senha
+
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [error, setError] = useState('');
+  const [resetSuccess, setResetSuccess] = useState('');
 
   if (!isOpen) return null;
 
@@ -29,6 +46,7 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }: RegisterModalProps)
     e.preventDefault();
     setLoading(true);
     setError('');
+    setResetSuccess('');
 
     if (password !== confirmPassword) {
       setError('As palavras-passe não coincidem.');
@@ -37,98 +55,217 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }: RegisterModalProps)
     }
 
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
 
-      // 🚨 AQUI FECHAMOS O FURO! Gravamos o NOME e o STATUS DE PAGAMENTO PENDENTE
-      await setDoc(doc(db, "users", user.uid), {
+      await setDoc(doc(db, 'users', user.uid), {
         uid: user.uid,
-        name: name, // O Nome do Cliente
+        name: name.trim(),
         email: user.email,
-        role: 'user', 
-        status: 'waiting_payment', // 🚨 A CHAVE QUE TRANCA OS FILMES
-        plan: 'nenhum', 
-        createdAt: new Date()
+        role: 'user',
+        status: 'active',
+        plan: 'criador',
+        createdAt: new Date(),
       });
 
-      console.log("Conta criada com sucesso!", user.uid);
-      onClose(); 
-      // O React Router vai detetar automaticamente o waiting_payment e trancá-lo!
+      onClose();
+    } catch (err: unknown) {
+      const errorCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      let errorMessage = 'Ocorreu um erro. Tente novamente.';
 
-    } catch (err: any) {
-      console.error("Erro no registo:", err);
-      const errorCode = err.code;
-      let errorMessage = "Ocorreu um erro. Tente novamente.";
+      if (errorCode === 'auth/email-already-in-use') {
+        errorMessage = 'Este email já está a ser usado. Tente fazer Login ou recupere a senha abaixo.';
+      }
+      if (errorCode === 'auth/weak-password') {
+        errorMessage = 'A palavra-passe é muito fraca. Use pelo menos 6 caracteres.';
+      }
+      if (errorCode === 'auth/invalid-email') {
+        errorMessage = 'O formato do email é inválido.';
+      }
 
-      if (errorCode === 'auth/email-already-in-use') errorMessage = "Este email já está a ser usado. Tente fazer Login.";
-      if (errorCode === 'auth/weak-password') errorMessage = "A palavra-passe é muito fraca. Use pelo menos 6 caracteres.";
-      
       setError(errorMessage);
     } finally {
       setLoading(false);
     }
   };
 
+  const handleForgotPassword = async () => {
+    setError('');
+    setResetSuccess('');
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setError('Escreva o seu email no campo acima para receber o link de recuperação.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetSuccess(`Link de recuperação enviado para ${cleanEmail}. Verifique a caixa de entrada ou o spam.`);
+    } catch (err: unknown) {
+      const errorCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      let errorMessage = 'Não foi possível enviar o email de recuperação.';
+
+      if (errorCode === 'auth/user-not-found') {
+        errorMessage = 'Nenhuma conta encontrada com este email.';
+      }
+      if (errorCode === 'auth/invalid-email') {
+        errorMessage = 'O formato do email é inválido.';
+      }
+      if (errorCode === 'auth/too-many-requests') {
+        errorMessage = 'Muitas tentativas seguidas. Aguarde alguns minutos.';
+      }
+
+      setError(errorMessage);
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const bgClass = isDay ? 'bg-white text-zinc-900' : 'bg-black text-white';
+  const inputBgClass = isDay
+    ? 'bg-white border-zinc-300 text-zinc-900'
+    : 'bg-zinc-900 border-zinc-700 text-white';
+  const labelTextClass = isDay ? 'text-zinc-600' : 'text-zinc-400';
+  const closeBtnClass = isDay
+    ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
+    : 'bg-white/5 text-zinc-400 hover:text-white';
+  const linkTextClass = isDay ? 'text-zinc-900 hover:text-red-600' : 'text-white hover:text-red-500';
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="bg-black border border-zinc-800 p-8 rounded-2xl w-full max-w-md relative shadow-2xl">
-        <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-white"><X /></button>
-        
-        <h2 className="text-3xl font-bold text-white mb-6">Criar Conta</h2>
-        
+    <div
+      className={`fixed inset-0 w-screen h-screen z-[500] flex flex-col justify-center items-center p-6 overflow-y-auto transition-colors duration-300 ${bgClass}`}
+    >
+      <button
+        onClick={onClose}
+        className={`absolute top-6 right-6 p-3 rounded-full transition-colors cursor-pointer ${closeBtnClass}`}
+        aria-label="Fechar"
+      >
+        <X size={20} />
+      </button>
+
+      <div className="w-full max-w-sm mx-auto space-y-6">
+        <div className="text-center">
+          <h2 className="text-2xl md:text-3xl font-black tracking-tight text-red-600">BAZAR TV</h2>
+          <p className={`text-xs mt-1 ${labelTextClass}`}>Cria a tua conta grátis no ecossistema</p>
+        </div>
+
         {error && (
-          <div className="bg-red-500/10 border border-red-500 text-red-500 p-3 rounded-lg mb-4 text-sm flex items-center gap-2">
-            <AlertCircle size={16} /> {error}
+          <div className="bg-red-500/10 border border-red-500 text-red-500 p-3 rounded-2xl text-xs flex items-center gap-2">
+            <AlertCircle size={15} className="shrink-0" /> <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleRegister} className="space-y-4">
+        {resetSuccess && (
+          <div className="bg-emerald-500/10 border border-emerald-500 text-emerald-500 p-3 rounded-2xl text-xs flex items-center gap-2">
+            <CheckCircle2 size={15} className="shrink-0" /> <span>{resetSuccess}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleRegister} className="space-y-3.5 text-xs">
           <div>
-            <label className="text-gray-400 text-sm">Nome Completo</label>
-            <input 
-              type="text" required placeholder="Ex: João Silva"
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-white focus:border-red-600 focus:outline-none transition"
-              value={name} onChange={(e) => setName(e.target.value)}
+            <label className={`block text-[10px] font-bold uppercase mb-1 ${labelTextClass}`}>
+              Nome Completo
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="Ex: João Silva"
+              className={`w-full border rounded-2xl p-3.5 outline-none focus:border-red-600 transition ${inputBgClass}`}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
           </div>
           <div>
-            <label className="text-gray-400 text-sm">Email</label>
-            <input 
-              type="email" required placeholder="o.seu@email.com"
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-white focus:border-red-600 focus:outline-none transition"
-              value={email} onChange={(e) => setEmail(e.target.value)}
+            <label className={`block text-[10px] font-bold uppercase mb-1 ${labelTextClass}`}>
+              Email
+            </label>
+            <input
+              type="email"
+              required
+              placeholder="o.seu@email.com"
+              className={`w-full border rounded-2xl p-3.5 outline-none focus:border-red-600 transition ${inputBgClass}`}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
           <div className="relative">
-            <label className="text-gray-400 text-sm">Palavra-passe</label>
-            <input 
-              type={showPassword ? "text" : "password"} required placeholder="Mínimo 6 caracteres"
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-white focus:border-red-600 focus:outline-none transition"
-              value={password} onChange={(e) => setPassword(e.target.value)}
+            <label className={`block text-[10px] font-bold uppercase mb-1 ${labelTextClass}`}>
+              Palavra-passe
+            </label>
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              placeholder="Mínimo 6 caracteres"
+              className={`w-full border rounded-2xl p-3.5 pr-11 outline-none focus:border-red-600 transition ${inputBgClass}`}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
             />
-            <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-10 text-gray-400">
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className={`absolute right-4 top-8 ${labelTextClass}`}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
           <div className="relative">
-            <label className="text-gray-400 text-sm">Confirmar Palavra-passe</label>
-            <input 
-              type={showConfirmPassword ? "text" : "password"} required placeholder="Repita a palavra-passe"
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-white focus:border-red-600 focus:outline-none transition"
-              value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
+            <label className={`block text-[10px] font-bold uppercase mb-1 ${labelTextClass}`}>
+              Confirmar Palavra-passe
+            </label>
+            <input
+              type={showConfirmPassword ? 'text' : 'password'}
+              required
+              placeholder="Repita a palavra-passe"
+              className={`w-full border rounded-2xl p-3.5 pr-11 outline-none focus:border-red-600 transition ${inputBgClass}`}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
             />
-            <button type="button" onClick={() => setShowConfirmPassword(!showConfirmPassword)} className="absolute right-4 top-10 text-gray-400">
-              {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+              className={`absolute right-4 top-8 ${labelTextClass}`}
+            >
+              {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
 
-          <button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2 mt-2">
-            {loading ? <Loader2 className="animate-spin" /> : 'Registar'}
+          <div className="flex justify-end pt-0.5">
+            <button
+              type="button"
+              onClick={handleForgotPassword}
+              disabled={resetLoading}
+              className={`text-[11px] font-semibold underline transition-colors cursor-pointer disabled:opacity-50 ${linkTextClass}`}
+            >
+              {resetLoading ? 'A enviar link...' : 'Esqueci a minha palavra-passe'}
+            </button>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-4 rounded-2xl transition disabled:opacity-50 flex items-center justify-center gap-2 mt-2 shadow-lg shadow-red-900/30 cursor-pointer"
+          >
+            {loading ? <Loader2 size={16} className="animate-spin" /> : 'Registar Conta'}
           </button>
         </form>
 
-        <p className="mt-6 text-gray-500 text-center text-sm">
-          Já tem conta? <button onClick={onSwitchToLogin} className="text-white hover:underline">Entrar</button>
+        <p className={`mt-6 text-center text-xs ${labelTextClass}`}>
+          Já tem conta?{' '}
+          <button
+            type="button"
+            onClick={onSwitchToLogin}
+            className={`font-bold underline transition-colors cursor-pointer ${linkTextClass}`}
+          >
+            Entrar
+          </button>
         </p>
       </div>
     </div>

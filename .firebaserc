@@ -1,8 +1,5 @@
 {
   "projects": {
-    "default": "bazar-tv",
-    "firebase use prod": "bazar-tv"
-  },
-  "targets": {},
-  "etags": {}
+    "default": "bazar-social-80e9c"
+  }
 }

@@ -1,23 +1,25 @@
+import { setGlobalOptions } from "firebase-functions/v2";
 import * as admin from "firebase-admin";
 
-// Inicializa o Firebase APENAS UMA VEZ na raiz
-if (!admin.apps.length) {
-  admin.initializeApp();
+// Inicialização segura e única do Admin SDK
+if (admin.apps.length === 0) {
+    admin.initializeApp();
 }
 
-// 1. Módulo de Autenticação
+// Configuração Global V2: Max de instâncias para controlo de custos
+setGlobalOptions({ maxInstances: 10 });
+
+// ============================================================================
+// EXPORTAÇÃO DOS MÓDULOS DA REDE SOCIAL BAZAR TV
+// ============================================================================
+
+// 1. Motor de Notificações Push (Ouve a coleção social_notifications)
+export { onSocialNotificationCreated } from "./pushNotifications";
+// 2. Criação de Utilizador Segura (Atribui Role de Admin/User no registo)
 export { syncUserProfile } from "./auth/users";
 
-// 2. Módulo de Streaming (Segurança e Sessões)
-export { solicitarAcessoVideo, forcarDesconexao } from "./streaming/access";
-
-// 3. Módulo Financeiro e de Subscrições
-export { webhookPagamento, cortarExpirados } from "./billing/payments";
-
-// 4. Módulo de Administração e Telemetria
-export { obterEstatisticasBazar } from "./admin/stats";
-
-// 5. Módulo de Inteligência Artificial
+// 3. Assistente de Inteligência Artificial (Gemini)
 export { obterAssistenteGemini } from "./ai/gemini";
 
-export { webhookSmsExpress } from "./billing/payments"; 
+// 4. Telemetria e Dashboard de Administração
+export { obterEstatisticasBazar } from "./admin/stats";

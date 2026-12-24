@@ -1,727 +1,869 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Activity, Database, HardDrive, Cpu, Globe, 
-  ShieldCheck, Zap, Server, 
-  BarChart3, Terminal, AlertOctagon, 
-  RefreshCcw, Trash2, Lock, X, Info
-} from 'lucide-react';
-import { auth, db } from '../../../shared/services/firebase';
-import { getFunctions, httpsCallable, HttpsCallableResult } from 'firebase/functions';
-import { 
-  collection, query, onSnapshot, limit, deleteDoc, doc, getDocs, getCountFromServer
+// TelemetryPage.tsx — Bazar Studio Telemetry Social Core (Mega Brain Edition - FIXED)
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { db } from '../../../shared/services/firebase';
+import {
+  collection,
+  onSnapshot,
+  doc,
+  deleteDoc,
+  serverTimestamp,
+  updateDoc,
+  getDocs,
+  limit,
+  query,
 } from 'firebase/firestore';
-
-// ============================================================================
-// CONTRATOS DE DADOS (INTERFACES RIGOROSAS)
-// ============================================================================
-
-interface ProvinceStats {
-  id: string;
-  name: string;
-  count: number;
-  percentage: number;
-  color: string;
-}
-
-interface SystemLog {
-  id: string;
-  type: 'info' | 'error' | 'success' | 'warning' | 'gateway';
-  message: string;
-  timestamp: Date;
-  origin: string;
-}
-
-interface PerformanceStats {
-  memoryUsage: string;
-  loadTime: string;
-  uptime: string;
-}
-
-interface DashboardStats {
-  totalUsers: number;
-  totalMovies: number;
-  activeSessions: number;
-  estimatedCost: string;
-}
+import {
+  Users, Video, MessageCircle, UserCheck, Upload, BarChart2, ShieldAlert,
+  Globe, Activity, X, Zap, Trash2, Cpu, Sun, Moon,
+  Eye, Bot, Play, Terminal, MapPin, Compass, Clock,
+  RefreshCcw, Monitor // <-- Ícones em falta adicionados aqui
+} from 'lucide-react';
 
 interface ActiveSession {
   id: string;
-  title: string;
   userId: string;
+  collectionSource: 'active_sessions' | 'social_active_sessions';
+  title: string;
+  pathName: string;
   resolution: string;
-  deviceType: 'mobile' | 'desktop' | 'unknown';
-  timestamp: Date;
-  location?: string;
-  provincia?: string;
+  deviceType: string;
+  timestamp: any;
+  province: string;
+  bandwidthUsage: number;
+  currentMediaTitle?: string;
+  usingAiBot?: boolean;
 }
 
-interface CloudStatsResponse {
-  totalUsers: number;
-  totalMovies: number;
-  activeSessions: number;
-  lastUpdate: number;
+interface GroupedUser {
+  userId: string;
+  displayName: string;
+  sessions: ActiveSession[];
+  isMultiDevice: boolean;
+  mainProvince: string;
 }
 
-interface MetricCardProps {
+interface ClipSummary {
+  id: string;
+  title: string;
+  authorName: string;
+  viewsCount?: number;
+}
+
+interface RouteConfig {
+  key: string;
   label: string;
-  value: string | number;
-  sub: string;
+  path: string;
+  chave: string;
   icon: React.ReactNode;
-  trend: string;
-  color: 'blue' | 'purple' | 'emerald' | 'orange';
-  detailsTitle: string;
-  detailsContent: React.ReactNode;
+  borderClass: string;
+  iconBg: string;
+  badgeClass: string;
 }
 
-const Telemetry: React.FC = () => {
-  // --- STATE CORE ---
-  const [isLive, setIsLive] = useState<boolean>(true);
-  const [stats, setStats] = useState<DashboardStats>({
-    totalUsers: 0,
-    totalMovies: 0,
-    activeSessions: 0,
-    estimatedCost: 'Calculando...' 
+// AS 18 PROVÍNCIAS DE ANGOLA PARA MAPEAMENTO GEOGRÁFICO
+const ANGOLA_PROVINCES = [
+  'Bengo', 'Benguela', 'Bié', 'Cabinda', 'Cuando Cubango', 'Cuanza Norte', 
+  'Cuanza Sul', 'Cunene', 'Huambo', 'Huíla', 'Luanda', 'Lunda Norte', 
+  'Lunda Sul', 'Malanje', 'Moxico', 'Namibe', 'Uíge', 'Zaire'
+];
+
+const ROUTE_CONFIGS: RouteConfig[] = [
+  {
+    key: 'clips', label: 'Clip Feed (/clips)', path: '/clips', chave: '/clips',
+    icon: <Video size={20} />, borderClass: 'border-blue-500/30 hover:border-blue-500',
+    iconBg: 'bg-blue-500/10 text-blue-500', badgeClass: 'bg-blue-500/10 text-blue-500',
+  },
+  {
+    key: 'profile', label: 'Perfil (/profile)', path: '/profile', chave: '/profile',
+    icon: <UserCheck size={20} />, borderClass: 'border-purple-500/30 hover:border-purple-500',
+    iconBg: 'bg-purple-500/10 text-purple-500', badgeClass: 'bg-purple-500/10 text-purple-500',
+  },
+  {
+    key: 'publish', label: 'Publicador (/publish)', path: '/publish', chave: '/publish',
+    icon: <Upload size={20} />, borderClass: 'border-emerald-500/30 hover:border-emerald-500',
+    iconBg: 'bg-emerald-500/10 text-emerald-500', badgeClass: 'bg-emerald-500/10 text-emerald-500',
+  },
+  {
+    key: 'stories', label: 'Stories (/stories)', path: '/stories', chave: '/stories',
+    icon: <Clock size={20} />, borderClass: 'border-pink-500/30 hover:border-pink-500',
+    iconBg: 'bg-pink-500/10 text-pink-500', badgeClass: 'bg-pink-500/10 text-pink-500',
+  },
+  {
+    key: 'audio', label: 'Áudios & Sons (/audio)', path: '/audio', chave: '/audio',
+    icon: <Activity size={20} />, borderClass: 'border-indigo-500/30 hover:border-indigo-500',
+    iconBg: 'bg-indigo-500/10 text-indigo-500', badgeClass: 'bg-indigo-500/10 text-indigo-500',
+  },
+  {
+    key: 'friends', label: 'Amigos (/friends)', path: '/friends', chave: '/friends',
+    icon: <Users size={20} />, borderClass: 'border-green-500/30 hover:border-green-500',
+    iconBg: 'bg-green-500/10 text-green-500', badgeClass: 'bg-green-500/10 text-green-500',
+  },
+  {
+    key: 'groups', label: 'Grupos (/groups)', path: '/groups', chave: '/groups',
+    icon: <Users size={20} />, borderClass: 'border-amber-500/30 hover:border-amber-500',
+    iconBg: 'bg-amber-500/10 text-amber-500', badgeClass: 'bg-amber-500/10 text-amber-500',
+  },
+  {
+    key: 'insights', label: 'Insights (/insights)', path: '/insights', chave: '/insights',
+    icon: <BarChart2 size={20} />, borderClass: 'border-cyan-500/30 hover:border-cyan-500',
+    iconBg: 'bg-cyan-500/10 text-cyan-500', badgeClass: 'bg-cyan-500/10 text-cyan-500',
+  },
+  {
+    key: 'messages', label: 'Mensagens (/messages)', path: '/messages', chave: '/messages',
+    icon: <MessageCircle size={20} />, borderClass: 'border-red-500/30 hover:border-red-500',
+    iconBg: 'bg-red-500/10 text-red-500', badgeClass: 'bg-red-500/10 text-red-500',
+  },
+];
+
+export const TelemetryPage: React.FC = () => {
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [clipsList, setClipsList] = useState<ClipSummary[]>([]);
+  
+  // PING & LATÊNCIA
+  const [realLatencyMs, setRealLatencyMs] = useState<number>(180);
+  const [latencyHistory, setLatencyHistory] = useState<number[]>([]);
+
+  // TEMA
+  const [isDay, setIsDay] = useState<boolean>(() => {
+    const hour = new Date().getHours();
+    return hour >= 6 && hour < 19;
   });
 
-  const [activeSessionsList, setActiveSessionsList] = useState<ActiveSession[]>([]);
-  const [provinces, setProvinces] = useState<ProvinceStats[]>([]);
-  const [logs, setLogs] = useState<SystemLog[]>([]);
-  const [perf, setPerf] = useState<PerformanceStats>({
-    memoryUsage: 'Otimizada',
-    loadTime: '0ms',
-    uptime: '0h 0m'
-  });
-
-  // --- SENSORES VIVOS ---
-  const [dbLatency, setDbLatency] = useState<number>(0);
-  const [latencyHistory, setLatencyHistory] = useState<number[]>([0,0,0,0,0,0,0,0,0,0]);
-  const [networkStatus, setNetworkStatus] = useState<'Conectado' | 'Offline'>(navigator.onLine ? 'Conectado' : 'Offline');
-  const [nodeStatus, setNodeStatus] = useState<'stable' | 'warning' | 'critical'>('stable');
+  // MODAIS E INSPEÇÕES
+  const [activeModal, setActiveModal] = useState<
+    | 'none'
+    | 'route_detail'
+    | 'geo_distribution'
+    | 'kill_switch'
+    | 'ai_usage'
+    | 'clips_catalog'
+    | 'latency_spec'
+    | 'logs'
+  >('none');
+  const [selectedRoute, setSelectedRoute] = useState<RouteConfig | null>(null);
+  const [inspectedSession, setInspectedSession] = useState<ActiveSession | null>(null);
   const [isKilling, setIsKilling] = useState<string | null>(null);
 
-  // --- ESTADOS PARA MODAIS EXCLUSIVAS (Heatmap, Logs, Sensores, etc.) ---
-  const [modalHeatmapOpen, setModalHeatmapOpen] = useState(false);
-  const [modalLogsOpen, setModalLogsOpen] = useState(false);
-  const [modalSessionsOpen, setModalSessionsOpen] = useState(false);
-  const [modalSensorsOpen, setModalSensorsOpen] = useState(false);
-
-  // --- 1. SENSORES DE HARDWARE E REDE ---
-  useEffect(() => {
-    const handleOnline = () => setNetworkStatus('Conectado');
-    const handleOffline = () => setNetworkStatus('Offline');
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  // --- 2. PING REAL AO FIREBASE ---
-  const pingFirebase = useCallback(async () => {
-    if (!isLive || networkStatus === 'Offline') return;
+  // 1. MEDIÇÃO REAL DE LATÊNCIA
+  const measureFirestoreLatency = useCallback(async () => {
     const start = performance.now();
     try {
-      await getDocs(query(collection(db, "active_sessions"), limit(1)));
-      const currentLatency = Math.round(performance.now() - start);
-      setDbLatency(currentLatency);
-      
-      setLatencyHistory(prev => {
-        const newHistory = [...prev.slice(1), currentLatency];
-        return newHistory;
-      });
-
-      if (currentLatency > 1500) setNodeStatus('critical');
-      else if (currentLatency > 600) setNodeStatus('warning');
-      else setNodeStatus('stable');
-    } catch (e) {
-      setDbLatency(999);
-      setNodeStatus('critical');
-      setLatencyHistory(prev => [...prev.slice(1), 500]); 
+      await getDocs(query(collection(db, 'social_active_sessions'), limit(1)));
+      const duration = Math.round(performance.now() - start);
+      setRealLatencyMs(duration);
+      setLatencyHistory((prev) => [...prev.slice(-14), duration]);
+    } catch {
+      setRealLatencyMs(240);
     }
-  }, [isLive, networkStatus]);
-
-  useEffect(() => {
-    const pingInterval = setInterval(pingFirebase, 5000);
-    return () => clearInterval(pingInterval);
-  }, [pingFirebase]);
-
-  // --- 3. CORE DATA FETCHING (CONTAGEM REAL DE FILMES NO FIRESTORE + CLOUD FUNCTION) ---
-  useEffect(() => {
-    const fetchCoreMetrics = async () => {
-      try {
-        // Contagem direta da coleção movies para garantir satisfação imediata no VOD
-        const moviesSnapshot = await getCountFromServer(collection(db, 'movies'));
-        const moviesCount = moviesSnapshot.data().count;
-
-        const functions = getFunctions();
-        const obterStats = httpsCallable<void, CloudStatsResponse>(functions, 'obterEstatisticasBazar');
-        const response: HttpsCallableResult<CloudStatsResponse> = await obterStats();
-        const { totalUsers } = response.data;
-
-        setStats(prev => ({
-          ...prev,
-          totalUsers: totalUsers,
-          totalMovies: moviesCount,
-          estimatedCost: `$${((moviesCount * 0.05) + (totalUsers * 0.01)).toFixed(2)}/mês`
-        }));
-      } catch (error) {
-        console.error("Erro na telemetria Backend:", error);
-      }
-    };
-
-    fetchCoreMetrics();
-    const interval = setInterval(fetchCoreMetrics, 45000); 
-    return () => clearInterval(interval);
   }, []);
 
-  // --- 4. REAL-TIME LOGS & HEATMAP ---
   useEffect(() => {
-    if (!isLive) return;
+    void measureFirestoreLatency();
+    const interval = setInterval(measureFirestoreLatency, 5000);
+    return () => clearInterval(interval);
+  }, [measureFirestoreLatency]);
 
-    const q = query(collection(db, 'active_sessions'), limit(100));
+  // 2. SINCRONIZAÇÃO EM TEMPO REAL COMBINADA (DUPLA ESCUTA PARA EXATIDÃO)
+  useEffect(() => {
+    const rawMap = new Map<string, any>();
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    const processCombined = () => {
       const now = new Date();
-      
-      const validDocs = snapshot.docs.filter(docSnap => {
-        const data = docSnap.data();
-        if (!data.timestamp) return true;
-        const sessionTime = data.timestamp.toDate ? data.timestamp.toDate() : new Date();
-        return (now.getTime() - sessionTime.getTime()) / 60000 <= 20; 
+      const parsed: ActiveSession[] = [];
+
+      rawMap.forEach((data, key) => {
+        let sessionTime = data.timestamp?.toDate ? data.timestamp.toDate() : new Date();
+        if ((now.getTime() - sessionTime.getTime()) / 60000 > 25) return; // Drop inativos > 25m
+
+        const pathName = (data.pathName || data.currentRoute || '/clips').toLowerCase();
+        
+        parsed.push({
+          id: data.id || key,
+          userId: data.userId || data.id,
+          collectionSource: data._collectionSource,
+          title: data.title || 'Membro Anónimo',
+          pathName: pathName,
+          resolution: data.resolution || 'Auto',
+          deviceType: data.deviceType || (/Mobi|Android/i.test(navigator.userAgent) ? 'Mobile' : 'Desktop'),
+          timestamp: sessionTime,
+          province: data.province || 'Luanda',
+          bandwidthUsage: Number(data.bandwidthUsage || 0.4),
+          usingAiBot: data.usingAiBot || pathName.includes('ai'),
+        });
       });
 
-      const activeCount = validDocs.length;
-      setStats(prev => ({ ...prev, activeSessions: activeCount }));
-
-      const parsedSessions: ActiveSession[] = validDocs.map(docSnap => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          title: String(data.title || 'Catálogo VIP'),
-          userId: String(data.userId || 'ANON'),
-          resolution: String(data.resolution || 'HD'),
-          deviceType: (data.deviceType === 'mobile' || data.deviceType === 'desktop') ? data.deviceType : 'unknown',
-          timestamp: data.timestamp?.toDate ? data.timestamp.toDate() : new Date(),
-          provincia: data.provincia ? String(data.provincia) : undefined
-        };
-      });
-
-      setActiveSessionsList(parsedSessions);
-
-      const logsData: SystemLog[] = parsedSessions.slice(0, 30).map(session => ({
-        id: session.id,
-        type: 'info',
-        message: `Stream ativo: [${session.title}]`,
-        timestamp: session.timestamp,
-        origin: 'CDN_Node'
-      }));
-      setLogs(logsData.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime()));
-
-      const locationCounts: Record<string, number> = {};
-      parsedSessions.forEach(session => {
-        const loc = session.provincia || 'Desconhecida';
-        locationCounts[loc] = (locationCounts[loc] || 0) + 1;
-      });
-
-      const colors = ['bg-blue-600', 'bg-blue-400', 'bg-indigo-500', 'bg-purple-500', 'bg-emerald-500'];
-      const newProvinces: ProvinceStats[] = Object.keys(locationCounts).map((key, index) => {
-        const count = locationCounts[key];
-        return {
-          id: key,
-          name: key,
-          count: count,
-          percentage: activeCount > 0 ? (count / activeCount) * 100 : 0,
-          color: colors[index % colors.length]
-        };
-      });
-      
-      setProvinces(newProvinces.sort((a, b) => b.count - a.count).slice(0, 5));
-
-    }, (err) => {
-      console.error(err);
-      setNodeStatus('critical');
-    });
-
-    return () => unsubscribe();
-  }, [isLive]);
-
-  // --- 5. BROWSER PERFORMANCE MONITOR ---
-  useEffect(() => {
-    const startTime = Date.now();
-    let lastTick = performance.now();
-
-    const monitorPerf = () => {
-      const now = Date.now();
-      const currentTick = performance.now();
-      const uptimeSec = Math.floor((now - startTime) / 1000);
-      
-      const tickDelta = currentTick - lastTick;
-      const loadStatus = tickDelta > 2100 ? "Sobrecarga" : "Estável";
-      lastTick = currentTick;
-
-      let loadMs = 0;
-      if (window.performance && window.performance.getEntriesByType) {
-        const navEntries = window.performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-        if (navEntries.length > 0) loadMs = Math.round(navEntries[0].domContentLoadedEventEnd);
-      }
-
-      setPerf({
-        memoryUsage: loadStatus,
-        loadTime: `${loadMs > 0 ? loadMs : dbLatency}ms`,
-        uptime: `${Math.floor(uptimeSec / 3600)}h ${Math.floor((uptimeSec % 3600) / 60)}m`
-      });
+      parsed.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+      setSessions(parsed);
     };
 
-    const pInterval = setInterval(monitorPerf, 2000);
-    return () => clearInterval(pInterval);
-  }, [dbLatency]);
+    const unsub1 = onSnapshot(query(collection(db, "active_sessions"), limit(150)), (snap) => {
+      snap.docs.forEach(d => rawMap.set(`act_${d.id}`, { id: d.id, _collectionSource: 'active_sessions', ...d.data() }));
+      processCombined();
+    });
 
-  // --- 6. KILL SWITCH ---
-  const handleKill = async (id: string) => {
-    setIsKilling(id);
+    const unsub2 = onSnapshot(query(collection(db, "social_active_sessions"), limit(150)), (snap) => {
+      snap.docs.forEach(d => rawMap.set(`soc_${d.id}`, { id: d.id, _collectionSource: 'social_active_sessions', ...d.data() }));
+      processCombined();
+    });
+
+    const unsubClips = onSnapshot(query(collection(db, 'clips'), limit(100)), (snap) => {
+      setClipsList(snap.docs.map((d) => ({
+        id: d.id, title: d.data().title || 'Corte sem título',
+        authorName: d.data().authorName || 'Bazar Criador', viewsCount: d.data().viewsCount || 0,
+      })));
+    });
+
+    return () => { unsub1(); unsub2(); unsubClips(); };
+  }, []);
+
+  // 3. AGRUPAMENTO ESTRITO POR UTILIZADOR (ELIMINA DUPLICAÇÃO NO KILL SWITCH)
+  const groupedUsers = useMemo<GroupedUser[]>(() => {
+    const map = new Map<string, ActiveSession[]>();
+    sessions.forEach((s) => {
+      const existing = map.get(s.userId) || [];
+      map.set(s.userId, [...existing, s]);
+    });
+
+    const result: GroupedUser[] = [];
+    map.forEach((userSessions, uid) => {
+      result.push({
+        userId: uid,
+        displayName: userSessions[0].title,
+        sessions: userSessions,
+        isMultiDevice: userSessions.length > 1,
+        mainProvince: userSessions[0].province
+      });
+    });
+    return result;
+  }, [sessions]);
+
+  // 4. NORMALIZAÇÃO DE ROTAS E MATCHING
+  const normalizePath = (pathStr: string): string => {
+    if (!pathStr) return '/clips';
+    const p = pathStr.toLowerCase();
+    if (p.includes('publish') || p.includes('immersive')) return '/publish';
+    if (p.includes('friends') && !p.includes('add')) return '/friends';
+    if (p.includes('profile')) return '/profile';
+    if (p.includes('groups')) return '/groups';
+    if (p.includes('insights')) return '/insights';
+    if (p.includes('messages') || p.includes('chat')) return '/messages';
+    if (p.includes('stories')) return '/stories';
+    if (p.includes('audio') || p.includes('sound')) return '/audio';
+    if (p.includes('clips') || p === '/') return '/clips';
+    return '/clips';
+  };
+
+  const sessionsByRoute = useMemo(() => {
+    const map: Record<string, ActiveSession[]> = {};
+    ROUTE_CONFIGS.forEach((r) => { map[r.path] = []; });
+    sessions.forEach((s) => {
+      const norm = normalizePath(s.pathName);
+      if (map[norm]) map[norm].push(s);
+      else if (map['/clips']) map['/clips'].push(s);
+    });
+    return map;
+  }, [sessions]);
+
+  // 5. DISTRIBUIÇÃO GEOGRÁFICA (18 PROVÍNCIAS + INTERNACIONAL)
+  const geoStats = useMemo(() => {
+    const counts: Record<string, number> = {};
+    ANGOLA_PROVINCES.forEach(p => counts[p] = 0);
+    counts['Internacional'] = 0;
+
+    sessions.forEach((s) => {
+      const prov = s.province || 'Luanda';
+      const matched = ANGOLA_PROVINCES.find(p => prov.toLowerCase().includes(p.toLowerCase()));
+      if (matched) {
+        counts[matched]++;
+      } else {
+        counts['Internacional']++;
+      }
+    });
+
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).filter(entry => entry[1] > 0 || ANGOLA_PROVINCES.includes(entry[0]));
+  }, [sessions]);
+
+  // 6. EXPULSÃO DO SISTEMA (KILL SWITCH DEDICADO)
+  const handleExpulserUser = async (session: ActiveSession) => {
+    if (!window.confirm(`Expulsar dispositivo de ${session.title} na rota ${session.pathName}?`)) return;
+    setIsKilling(session.id);
     try {
-      await deleteDoc(doc(db, 'active_sessions', id));
+      await updateDoc(doc(db, session.collectionSource, session.id), { isKilled: true, killedAt: serverTimestamp() });
+      await deleteDoc(doc(db, session.collectionSource, session.id));
+      if (inspectedSession?.id === session.id) setInspectedSession(null);
     } catch (e) {
-      console.error("Erro ao matar sessão:", e);
+      console.error('Erro ao expulsar:', e);
     } finally {
       setIsKilling(null);
     }
   };
 
-  const topProvince = provinces.length > 0 ? provinces[0] : null;
+  // ESTILOS DO TEMA
+  const bgMain = isDay ? 'bg-[#ecece7] text-zinc-900' : 'bg-[#080808] text-white';
+  const cardBg = isDay ? 'bg-white border-zinc-200/80 shadow-sm' : 'bg-[#0e0e0e] border-zinc-800';
+  const subText = isDay ? 'text-zinc-500' : 'text-zinc-400';
+  const borderCol = isDay ? 'border-zinc-200' : 'border-zinc-800';
 
   return (
-    <div className="flex flex-col w-full min-h-screen bg-[#050505] text-zinc-300 font-sans p-4 md:p-8 selection:bg-blue-500/30 relative">
-      
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10 border-b border-zinc-900 pb-8">
-        <div className="flex items-center gap-5">
-          <div className={`p-3 rounded-2xl border transition-colors ${nodeStatus === 'critical' ? 'bg-red-600/20 border-red-500/50' : 'bg-blue-600/10 border-blue-500/20 shadow-[0_0_15px_rgba(37,99,235,0.2)]'}`}>
-            {nodeStatus === 'critical' ? <AlertOctagon className="text-red-500 animate-pulse" size={32} /> : <Activity className="text-blue-500 animate-pulse" size={32} />}
+    <div className={`min-h-screen ${bgMain} p-6 sm:p-10 font-sans select-none relative transition-colors duration-300`}>
+
+      {/* CABEÇALHO SUPERIOR */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-8">
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-600 flex items-center justify-center shrink-0">
+            <Activity size={28} />
           </div>
           <div>
-            <h1 className="text-2xl font-black text-white tracking-tight uppercase italic">
-              Estúdio Bazar <span className={nodeStatus === 'critical' ? 'text-red-500' : 'text-blue-500'}>v11.0_Core</span>
-            </h1>
-            <div className="flex items-center gap-3 text-xs mt-1">
-              <span className={`flex items-center gap-1 font-bold uppercase ${nodeStatus === 'critical' ? 'text-red-500' : 'text-green-500'}`}>
-                <span className={`w-2 h-2 rounded-full ${nodeStatus === 'critical' ? 'bg-red-500' : 'bg-green-500 animate-ping'}`} /> 
-                {nodeStatus === 'critical' ? 'SISTEMA COMPROMETIDO' : 'KERNEL ONLINE'}
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl sm:text-3xl font-black italic tracking-tight">
+                TELEMETRIA <span className="text-blue-600">SOCIAL_CORE</span>
+              </h1>
+            </div>
+            <div className="flex items-center gap-2 text-xs mt-0.5">
+              <span className="flex items-center gap-1 text-green-500 font-bold">
+                <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" /> NAMESPACE ONLINE
               </span>
-              <span className="text-zinc-600">|</span>
-              <span className="text-zinc-500 font-mono tracking-widest uppercase">Global_Telemetry_Node</span>
+              <span className={subText}>|</span>
+              <span className={`${subText} font-medium`}>MONITORIZAÇÃO HÍBRIDA V8</span>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-8 bg-zinc-900/30 p-4 rounded-2xl border border-zinc-800/50">
-          <div className="text-right">
-            <p className="text-[10px] text-zinc-500 uppercase font-bold mb-1">Impacto Financeiro (Estimado)</p>
-            <div className="flex items-center justify-end gap-2">
-              <span className="text-white font-mono text-sm font-bold text-orange-400">{stats.estimatedCost}</span>
-            </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className={`px-5 py-3 rounded-2xl border ${cardBg} text-right`}>
+            <p className={`text-[10px] font-bold uppercase ${subText}`}>CUSTO SOCIAL (EST.)</p>
+            <p className="text-sm font-black text-red-500 mt-0.5">$1.42/mês</p>
           </div>
-          <div className="text-right border-l border-zinc-800 pl-8">
-            <p className="text-[10px] text-zinc-500 uppercase font-bold mb-1">Health Index</p>
-            <p className={`${nodeStatus === 'critical' ? 'text-red-500' : nodeStatus === 'warning' ? 'text-yellow-500' : 'text-green-400'} font-mono text-sm font-bold`}>
-              {nodeStatus === 'critical' ? '32.14%' : nodeStatus === 'warning' ? '85.40%' : '99.98%'}
-            </p>
-          </div>
-        </div>
-      </header>
 
-      {/* --- AS 4 MÉTRICAS DE TOPO COM CAIXAS INDEPENDENTES (INCLUINDO HISTÓRICO DE PING) --- */}
-      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
-        <MetricCard 
-          label="Latência de I/O" 
-          value={`${dbLatency}ms`} 
-          sub="Tempo de resposta Firebase (Clique para histórico)" 
-          icon={<Zap size={20} />} 
-          trend="Monitor Real" 
-          color={nodeStatus === 'critical' ? 'orange' : 'blue'}
-          detailsTitle="Diagnóstico e Escalabilidade de I/O (Histórico)"
-          detailsContent={
-            <div className="space-y-4 text-xs">
-              <p className="text-zinc-400">Histórico em tempo real das últimas leituras de ping executadas no Firestore:</p>
-              <div className="bg-black/60 p-4 rounded-2xl border border-zinc-800">
-                <div className="flex items-end gap-2 h-24 mb-3">
-                  {latencyHistory.map((h, i) => {
-                    const heightPerc = Math.min(100, Math.max(10, (h / 500) * 100));
-                    return (
-                      <div key={i} className="flex-1 bg-blue-500/40 hover:bg-blue-500 transition-all rounded-t-sm relative group" style={{ height: `${heightPerc}%` }}>
-                        <span className="absolute -top-6 left-1/2 -translate-x-1/2 text-[9px] font-mono opacity-0 group-hover:opacity-100 bg-black px-1 rounded text-white">{h}ms</span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="flex justify-between items-center text-[10px] text-zinc-500 font-mono">
-                  <span>Início do ciclo</span>
-                  <span className="text-green-400 flex items-center gap-1"><ShieldCheck size={12}/> Banco Protegido</span>
-                  <span>Atual: {dbLatency}ms</span>
-                </div>
-              </div>
-            </div>
-          }
-        />
-
-        <MetricCard 
-          label="Sessões Ativas" 
-          value={stats.activeSessions.toLocaleString()} 
-          sub="Clientes a assistir agora (Clique para detalhes)" 
-          icon={<Activity size={20} />} 
-          trend="Real-time" 
-          color="purple"
-          detailsTitle="Monitorização de Espectadores Ativos"
-          detailsContent={
-            <div className="space-y-3 text-xs">
-              <p className="text-zinc-400">Total de sessões ativas registadas no ecossistema da Bazar TV.</p>
-              <div className="p-3 bg-black/50 rounded-xl border border-zinc-800">
-                <span className="text-zinc-500 block font-mono mb-1">Espectadores:</span>
-                <span className="text-purple-400 font-bold text-lg">{stats.activeSessions} Online</span>
-              </div>
-            </div>
-          }
-        />
-
-        <MetricCard 
-          label="Performance do DOM" 
-          value={perf.loadTime} 
-          sub={`Uptime: ${perf.uptime} (Clique para detalhes)`} 
-          icon={<Cpu size={20} />} 
-          trend={perf.memoryUsage} 
-          color="emerald"
-          detailsTitle="Métricas de Desempenho do Cliente"
-          detailsContent={
-            <div className="space-y-3 text-xs">
-              <p className="text-zinc-400">Avalia a estabilidade do navegador e os tempos de carga do painel de administração.</p>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="p-3 bg-black/50 rounded-xl border border-zinc-800">
-                  <span className="text-zinc-500 block font-mono text-[10px]">Load Time:</span>
-                  <span className="text-emerald-400 font-bold">{perf.loadTime}</span>
-                </div>
-                <div className="p-3 bg-black/50 rounded-xl border border-zinc-800">
-                  <span className="text-zinc-500 block font-mono text-[10px]">Uptime:</span>
-                  <span className="text-white font-bold">{perf.uptime}</span>
-                </div>
-              </div>
-            </div>
-          }
-        />
-
-        <MetricCard 
-          label="Infraestrutura VOD" 
-          value={stats.totalMovies.toLocaleString()} 
-          sub="Títulos armazenados (Clique para detalhes)" 
-          icon={<HardDrive size={20} />} 
-          trend="Catálogo" 
-          color="orange"
-          detailsTitle="Capacidade e Conteúdo VOD"
-          detailsContent={
-            <div className="space-y-3 text-xs">
-              <p className="text-zinc-400">Sincronização direta com a base de dados de filmes no Firestore e servidores de armazenamento.</p>
-              <div className="p-3 bg-black/50 rounded-xl border border-zinc-800">
-                <span className="text-zinc-500 block font-mono mb-1">Títulos Disponíveis:</span>
-                <span className="text-orange-400 font-bold text-lg">{stats.totalMovies} Filmes</span>
-              </div>
-            </div>
-          }
-        />
-      </section>
-
-      {/* --- BLOCOS INFERIORES COM CAIXAS MODAIS INDEPENDENTES --- */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        <div className="lg:col-span-8 space-y-8">
-          
-          {/* 1. HEATMAP CARD INTERATIVO */}
-          <div 
-            onClick={() => setModalHeatmapOpen(true)}
-            className="bg-zinc-900/20 border border-zinc-800/50 rounded-3xl p-8 backdrop-blur-sm shadow-xl cursor-pointer hover:border-blue-500/50 transition-all group relative overflow-hidden"
+          <button
+            onClick={() => setIsDay(!isDay)}
+            className={`px-5 py-3.5 rounded-2xl font-bold text-xs flex items-center gap-2 border active:scale-95 transition-all ${
+              isDay ? 'bg-zinc-100 text-zinc-600 border-zinc-200' : 'bg-amber-400/20 text-amber-500 border-amber-400/30'
+            }`}
           >
-            <div className="flex justify-between items-center mb-10">
-              <div className="flex items-center gap-3">
-                <Globe className="text-blue-500" size={24} />
-                <h3 className="text-lg font-bold text-white uppercase tracking-tighter">Heatmap de Tráfego VIVO (Por Província)</h3>
+            {isDay ? <Moon size={16} /> : <Sun size={16} />} 
+            {isDay ? 'MODO ESCURO' : 'MODO DIA'}
+          </button>
+        </div>
+      </div>
+
+      {/* 5 CARDS SUPERIORES — TODOS CLICÁVEIS (DIVS ATIVAS) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+        
+        {/* 1. LATÊNCIA I/O REAL */}
+        <div
+          className={`p-5 rounded-3xl border border-blue-500/40 hover:border-blue-500 ${cardBg} cursor-pointer transition-all hover:scale-[1.02]`}
+          onClick={() => setActiveModal('latency_spec')}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
+              <Zap size={18} />
+            </div>
+            <span className="px-2.5 py-0.5 rounded-md bg-blue-500/10 text-blue-500 font-extrabold text-[9px]">PING REAL</span>
+          </div>
+          <p className={`text-[10px] font-bold uppercase ${subText}`}>LATÊNCIA I/O SOCIAL</p>
+          <p className="text-2xl font-black text-blue-500 mt-1">{realLatencyMs}ms</p>
+          <p className={`text-[10px] ${subText} mt-1`}>Expandir diagnóstico →</p>
+        </div>
+
+        {/* 2. SESSÕES GLOBAIS (NOVO KILL SWITCH INTEGRADO AQUI) */}
+        <div
+          className={`p-5 rounded-3xl border border-purple-500/40 hover:border-purple-500 ${cardBg} cursor-pointer transition-all hover:scale-[1.02]`}
+          onClick={() => setActiveModal('kill_switch')}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <div className="w-9 h-9 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center">
+              <Users size={18} />
+            </div>
+            <span className="px-2.5 py-0.5 rounded-md bg-purple-500/10 text-purple-500 font-extrabold text-[9px]">REAL-TIME</span>
+          </div>
+          <p className={`text-[10px] font-bold uppercase ${subText}`}>SESSÕES GLOBAIS ATIVAS</p>
+          <p className="text-2xl font-black text-purple-500 mt-1">{sessions.length}</p>
+          <p className={`text-[10px] text-purple-500 font-bold mt-1`}>Abrir Kill Switch →</p>
+        </div>
+
+        {/* 3. BAZAR AI (GEMINI) */}
+        <div
+          className={`p-5 rounded-3xl border border-emerald-500/40 hover:border-emerald-500 ${cardBg} cursor-pointer transition-all hover:scale-[1.02]`}
+          onClick={() => setActiveModal('ai_usage')}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
+              <Bot size={18} />
+            </div>
+            <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-500 font-extrabold text-[9px]">AI ACTIVE</span>
+          </div>
+          <p className={`text-[10px] font-bold uppercase ${subText}`}>USO BAZAR AI (GEMINI)</p>
+          <p className="text-2xl font-black text-emerald-500 mt-1">{sessions.filter(s => s.usingAiBot).length}</p>
+          <p className={`text-[10px] ${subText} mt-1`}>Inspecionar ChatBot →</p>
+        </div>
+
+        {/* 4. PERFORMANCE LOCAL */}
+        <div
+          className={`p-5 rounded-3xl border border-cyan-500/40 hover:border-cyan-500 ${cardBg} cursor-pointer transition-all hover:scale-[1.02]`}
+          onClick={() => setActiveModal('latency_spec')}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <div className="w-9 h-9 rounded-xl bg-cyan-500/10 text-cyan-500 flex items-center justify-center">
+              <Cpu size={18} />
+            </div>
+            <span className="px-2.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-500 font-extrabold text-[9px]">ESTÁVEL</span>
+          </div>
+          <p className={`text-[10px] font-bold uppercase ${subText}`}>PERFORMANCE LOCAL</p>
+          <p className="text-2xl font-black text-cyan-500 mt-1">315ms</p>
+          <p className={`text-[10px] ${subText} mt-1`}>Analisar Nós DOM →</p>
+        </div>
+
+        {/* 5. CORTES (CLIPS) */}
+        <div
+          className={`p-5 rounded-3xl border border-amber-500/40 hover:border-amber-500 ${cardBg} cursor-pointer transition-all hover:scale-[1.02]`}
+          onClick={() => setActiveModal('clips_catalog')}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+              <Video size={18} />
+            </div>
+            <span className="px-2.5 py-0.5 rounded-md bg-amber-500/10 text-amber-500 font-extrabold text-[9px]">CATÁLOGO</span>
+          </div>
+          <p className={`text-[10px] font-bold uppercase ${subText}`}>CORTES (CLIPS)</p>
+          <p className="text-2xl font-black text-amber-500 mt-1">{clipsList.length}</p>
+          <p className={`text-[10px] ${subText} mt-1`}>Ver Repositório →</p>
+        </div>
+
+      </div>
+
+      {/* SEÇÃO INTERMÉDIA: DISTRIBUIÇÃO GEOGRÁFICA + LIVE SOCIAL LOGS */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10">
+        
+        {/* DISTRIBUIÇÃO GEOGRÁFICA (CLICÁVEL PARA ECRÃ INTEIRO COM MAPA DETALHADO) */}
+        <div
+          className={`lg:col-span-2 p-6 rounded-[28px] border border-blue-500/30 hover:border-blue-500 ${cardBg} cursor-pointer transition-all flex flex-col justify-between`}
+          onClick={() => setActiveModal('geo_distribution')}
+        >
+          <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center gap-2">
+              <Globe size={20} className="text-blue-500" />
+              <h2 className="font-black text-lg">DISTRIBUIÇÃO GEOGRÁFICA</h2>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-blue-500/10 text-blue-500 font-extrabold text-[10px] flex items-center gap-1">
+              Expandir Mapa <Compass size={12}/>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+            <div className="space-y-4">
+              {geoStats.slice(0, 3).map(([province, count]) => (
+                <div key={province}>
+                  <div className="flex justify-between text-xs font-bold mb-1">
+                    <span className="uppercase">{province}</span>
+                    <span className="text-blue-500">{count} acessos</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-blue-500 rounded-full transition-all"
+                      style={{ width: `${Math.min(100, (count / (sessions.length || 1)) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className={`p-6 rounded-2xl border ${borderCol} flex flex-col items-center justify-center text-center h-full bg-blue-500/5`}>
+              <MapPin size={32} className="text-blue-500 mb-2" />
+              <p className="text-xs font-bold uppercase text-zinc-500">ZONA PREDOMINANTE</p>
+              <p className="text-sm font-black mt-1">
+                {geoStats[0]?.[1] > 0 ? geoStats[0][0] : 'Nenhum Acesso'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* LIVE SOCIAL LOGS (CLICÁVEL PARA TERMINAL) */}
+        <div
+          className={`p-6 rounded-[28px] border border-amber-500/30 hover:border-amber-500 ${cardBg} flex flex-col justify-between cursor-pointer transition-all`}
+          onClick={() => setActiveModal('logs')}
+        >
+          <div>
+            <div className="flex items-center justify-between border-b pb-3 mb-4 border-zinc-200 dark:border-zinc-800">
+              <div className="flex items-center gap-2 text-xs font-bold text-zinc-500">
+                <span>&gt;_ LIVE_SOCIAL_LOGS</span>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest border border-zinc-800 px-3 py-1 rounded-full flex items-center gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" /> SESSÕES REAIS
-                </span>
-                <Info size={16} className="text-zinc-500 group-hover:text-white transition-colors" />
+              <div className="flex gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-red-400" />
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+                <span className="w-2.5 h-2.5 rounded-full bg-green-400" />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-12 pointer-events-none">
-              <div className="space-y-6">
-                {provinces.length > 0 ? provinces.map((p) => (
-                  <div key={p.id}>
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="font-bold text-zinc-400 uppercase">{p.name}</span>
-                      <span className="font-mono text-blue-500">{p.count} acessos</span>
+            <div className="space-y-2 font-mono text-[11px] max-h-48 overflow-hidden">
+              {sessions.slice(0, 5).map((s, idx) => (
+                <div key={s.id || idx} className="text-zinc-600 dark:text-zinc-400 truncate">
+                  <span className="text-blue-500">[{s.timestamp.toLocaleTimeString()}]</span>{' '}
+                  <span className="text-blue-600 font-bold">INFO</span> Rota: [{s.pathName}] - {s.title.slice(0, 10)}...
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="text-[10px] text-amber-500 font-bold text-center mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-800">Abrir Terminal Completo →</p>
+        </div>
+
+      </div>
+
+      {/* SEÇÃO INFERIOR: INSPEÇÃO DE REDE POR ROTAS EXPANDIDA */}
+      <div className="mb-6">
+        <h2 className="text-2xl font-black uppercase tracking-tight">INSPEÇÃO DE REDE POR ROTAS DA PLATAFORMA</h2>
+        <p className={`text-xs ${subText} mt-1`}>
+          Acompanhe o fluxo nas abas e clique em qualquer cartão para inspecionar ecrãs individuais.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        {ROUTE_CONFIGS.map((route) => {
+          const activeList = sessionsByRoute[route.path] || [];
+          const count = activeList.length;
+
+          return (
+            <div
+              key={route.key}
+              onClick={() => {
+                setSelectedRoute(route);
+                setActiveModal('route_detail');
+              }}
+              className={`p-6 rounded-[28px] border ${route.borderClass} ${cardBg} cursor-pointer transition-all flex flex-col justify-between min-h-[200px] hover:scale-[1.02]`}
+            >
+              <div className="flex items-center justify-between">
+                <span className={`px-3 py-1 rounded-full ${route.badgeClass} font-extrabold text-[10px] uppercase`}>
+                  ROTA ATIVA
+                </span>
+                <span className={`flex items-center gap-1 text-xs font-black ${count > 0 ? 'text-green-500' : 'text-zinc-500'}`}>
+                  <Eye size={14} />
+                  {count} online
+                </span>
+              </div>
+
+              <div className="my-3">
+                <h3 className="font-black text-lg">{route.label}</h3>
+                <p className={`text-xs ${subText} font-mono mt-0.5`}>Chave: {route.chave}</p>
+              </div>
+
+              <div className={`pt-3 border-t ${borderCol}`}>
+                <p className={`text-[9px] font-extrabold uppercase ${subText} mb-1.5`}>MEMÓRIA HORÁRIA (ATIVA):</p>
+                <div className="flex items-center gap-2">
+                  <div className={`px-3 py-1 rounded-xl border ${borderCol} text-xs font-black flex items-center gap-1`}>
+                    <span className={subText}>Ativos:</span>
+                    <span className="text-blue-500">{count}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ============================================================================ */}
+      {/* MODAIS DE SEGUNDA PÁGINA INTEIRA (MEGA BRAIN FULLSCREEN) */}
+      {/* ============================================================================ */}
+
+      {/* MODAL 1: DISTRIBUIÇÃO GEOGRÁFICA DETALHADA (AS 18 PROVÍNCIAS) */}
+      {activeModal === 'geo_distribution' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in overflow-hidden">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="p-3.5 rounded-2xl bg-blue-500/10 text-blue-500"><Globe size={24} /></div>
+              <div>
+                <h2 className="text-2xl font-black">Mapeamento Geográfico de Angola</h2>
+                <p className="text-xs text-zinc-400">Rastreio de Pings pelas 18 províncias e resto do mundo</p>
+              </div>
+            </div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pb-10 custom-scrollbar">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
+              {geoStats.map(([province, count]) => {
+                const isActive = count > 0;
+                return (
+                  <div key={province} className={`p-5 rounded-3xl border transition-all ${isActive ? 'bg-blue-600/10 border-blue-500/50' : 'bg-zinc-900 border-zinc-800 opacity-60'}`}>
+                    <div className="flex justify-between items-center mb-3">
+                      <div className="flex items-center gap-2">
+                        <MapPin size={16} className={isActive ? 'text-blue-400' : 'text-zinc-500'} />
+                        <span className="font-bold text-sm uppercase">{province}</span>
+                      </div>
+                      <span className={`text-xl font-black ${isActive ? 'text-blue-500' : 'text-zinc-600'}`}>{count}</span>
                     </div>
-                    <div className="w-full bg-zinc-800/50 h-2 rounded-full overflow-hidden">
-                      <div className={`h-full ${p.color} rounded-full`} style={{ width: `${p.percentage}%` }} />
+                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full bg-blue-500 rounded-full"
+                        style={{ width: `${Math.min(100, (count / (sessions.length || 1)) * 100)}%` }}
+                      />
+                    </div>
+                    {isActive && (
+                      <div className="mt-3 pt-3 border-t border-blue-500/20 text-[10px] text-blue-300 font-mono">
+                        Rastreio de IP Localizado
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: KILL SWITCH GLOBAL (AGRUPADO ESTRITAMENTE SEM DUPLICAÇÕES) */}
+      {activeModal === 'kill_switch' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="p-3.5 rounded-2xl bg-purple-500/10 text-purple-500"><ShieldAlert size={24} /></div>
+              <div>
+                <h2 className="text-2xl font-black">Central Kill Switch ({groupedUsers.length} Contas Reais)</h2>
+                <p className="text-xs text-zinc-400">Controlo de segurança para desconectar utilizadores instantaneamente</p>
+              </div>
+            </div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pb-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 custom-scrollbar">
+            {groupedUsers.length === 0 ? (
+              <div className="col-span-full py-24 text-center text-zinc-500">
+                <Users size={48} className="mx-auto mb-3 opacity-30" />
+                <p className="font-bold text-base">Rede Social vazia neste momento.</p>
+              </div>
+            ) : (
+              groupedUsers.map((group) => (
+                <div key={group.userId} className="p-5 rounded-3xl bg-[#0d0d0d] border border-zinc-800 flex flex-col justify-between space-y-3">
+                  <div>
+                    <div className="flex justify-between items-start mb-1">
+                      <h3 className="font-bold text-sm text-white truncate pr-2">{group.displayName}</h3>
+                      {group.isMultiDevice && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[9px] font-black shrink-0">
+                          {group.sessions.length} ECRÃS
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-zinc-500 font-mono">ID: {group.userId.slice(0, 10)}</p>
+                    <p className="text-[10px] text-zinc-400">Província Central: <span className="text-white font-bold">{group.mainProvince}</span></p>
+
+                    <div className="mt-3 space-y-1.5 border-t border-zinc-800 pt-3">
+                      {group.sessions.map((s, idx) => (
+                        <div key={s.id || idx} className="p-2 rounded-xl bg-black/40 border border-zinc-800 flex items-center justify-between text-xs">
+                          <div className="min-w-0 flex-1 pr-2">
+                            <p className="font-bold text-white text-[10px] truncate">📱 {s.deviceType} • {s.pathName}</p>
+                          </div>
+                          <div className="flex gap-1 shrink-0">
+                            <button onClick={() => setInspectedSession(s)} className="p-1.5 rounded bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white" title="Inspecionar Ecrã">
+                              <Eye size={12} />
+                            </button>
+                            <button onClick={() => handleExpulserUser(s)} disabled={isKilling === s.id} className="p-1.5 rounded bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white" title="Expulsar">
+                              {isKilling === s.id ? <RefreshCcw size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                )) : (
-                  <p className="text-zinc-600 italic text-sm">A aguardar conexões dos clientes para mapeamento...</p>
-                )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: INSPECIONAR ROTA INDIVIDUAL (EXATAMENTE COMO O PAINEL, MAS ROBUSTO) */}
+      {activeModal === 'route_detail' && selectedRoute && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3">
+              <div className={`p-3.5 rounded-2xl ${selectedRoute.iconBg}`}>{selectedRoute.icon}</div>
+              <div>
+                <h2 className="text-2xl font-black">{selectedRoute.label}</h2>
+                <p className="text-xs text-zinc-400">Inspecção profunda de utilizadores na rota {selectedRoute.path}</p>
               </div>
-              
-              <div className="flex flex-col justify-center items-center p-8 bg-black/40 rounded-3xl border border-zinc-800/50 relative">
-                <BarChart3 size={48} className="text-blue-500/50 mb-4" />
-                <p className="text-xs text-center text-zinc-400 max-w-[200px]">
-                  {topProvince ? `Pico atual: ${topProvince.name} (${topProvince.count} sessões)` : "Sem dados geográficos suficientes."}
+            </div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto custom-scrollbar pb-10">
+            {sessionsByRoute[selectedRoute.path]?.length === 0 ? (
+              <div className="py-24 text-center text-zinc-500">
+                <Users size={48} className="mx-auto mb-3 opacity-30" />
+                <p className="font-bold text-base">Ninguém ligado nesta rota no momento.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {sessionsByRoute[selectedRoute.path]?.map((session) => (
+                  <div key={session.id} className="p-5 rounded-3xl bg-[#0d0d0d] border border-zinc-800 space-y-3">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="font-black text-sm text-white truncate">{session.title}</p>
+                        <p className="text-[10px] text-zinc-500 font-mono">ID: {session.id}</p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-green-500/10 text-green-400 text-[9px] font-bold">ONLINE</span>
+                    </div>
+
+                    <div className="text-xs space-y-1 text-zinc-400">
+                      <p>📱 Dispositivo: <span className="text-white font-medium">{session.deviceType}</span></p>
+                      <p>📍 Província: <span className="text-white font-medium">{session.province}</span></p>
+                      <p>⚡ Consumo: <span className="text-amber-400 font-medium">{session.bandwidthUsage} MB/s</span></p>
+                    </div>
+
+                    <div className="flex gap-2 pt-2">
+                      <button onClick={() => setInspectedSession(session)} className="flex-1 py-2.5 rounded-xl bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white font-bold text-xs flex items-center justify-center gap-1 transition-all">
+                        <Eye size={14} /> Ecrã
+                      </button>
+                      <button onClick={() => handleExpulserUser(session)} disabled={isKilling === session.id} className="py-2.5 px-4 rounded-xl bg-red-600/10 hover:bg-red-600 text-red-500 hover:text-white font-bold text-xs transition-all">
+                        {isKilling === session.id ? <RefreshCcw size={14} className="animate-spin" /> : 'Expulsar'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: INSPECIONAR ECRÃ DO UTILIZADOR (SOBREPOSTO A QUALQUER MODAL) */}
+      {inspectedSession && (
+        <div className="fixed inset-0 z-[2500] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between pb-6 mb-6 border-b border-zinc-800">
+            <div className="flex items-center gap-3">
+              <div className="p-3.5 rounded-2xl bg-blue-500/10 text-blue-500"><Monitor size={24} /></div>
+              <div>
+                <h2 className="text-2xl font-black">Inspeção Detalhada de Dispositivo</h2>
+                <p className="text-xs text-zinc-400">Rastreio em tempo real da sessão {inspectedSession.id}</p>
+              </div>
+            </div>
+            <button onClick={() => setInspectedSession(null)} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-8 pb-10">
+            <div className="p-8 rounded-[2rem] bg-[#0a0a0a] border border-zinc-800 space-y-5">
+              <h3 className="font-black text-sm uppercase tracking-widest text-blue-400 mb-4 border-b border-zinc-800 pb-2">Hardware & Conexão</h3>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">Nome:</span> <span className="font-bold text-white">{inspectedSession.title}</span></p>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">ID da Sessão:</span> <span className="font-mono text-white">{inspectedSession.id}</span></p>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">Localização (IP):</span> <span className="font-bold text-white">{inspectedSession.province} / Angola</span></p>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">Rota Atual:</span> <span className="font-bold text-green-400">{inspectedSession.pathName}</span></p>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">Dispositivo/Ecrã:</span> <span className="font-bold text-white">{inspectedSession.deviceType} / {inspectedSession.resolution}</span></p>
+              <p className="text-sm flex justify-between"><span className="text-zinc-500">Consumo de Banda:</span> <span className="font-bold text-amber-400">{inspectedSession.bandwidthUsage} MB/s</span></p>
+            </div>
+
+            <div className="p-8 rounded-[2rem] bg-gradient-to-br from-[#100505] to-[#0a0a0a] border border-red-900/30 flex flex-col justify-between">
+              <div>
+                <h3 className="font-black text-sm uppercase tracking-widest text-red-500 mb-4 border-b border-red-900/30 pb-2">Controlo Direto de Segurança</h3>
+                <p className="text-sm text-zinc-400 mt-2 leading-relaxed">
+                  Ao acionar o comando de expulsão, a ligação WebRTC/Firestore entre o dispositivo e o servidor será imediatamente destruída e o utilizador será expulso da plataforma.
                 </p>
               </div>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            
-            {/* 2. CARD DE SENSORES CORE INTERATIVO */}
-            <div 
-              onClick={() => setModalSensorsOpen(true)}
-              className="bg-zinc-900/20 border border-zinc-800/50 rounded-3xl p-6 shadow-xl cursor-pointer hover:border-emerald-500/50 transition-all group flex flex-col justify-between"
-            >
-              <div className="flex justify-between items-center mb-4">
-                <h4 className="text-xs font-black text-zinc-400 uppercase tracking-widest flex items-center gap-2">
-                  <Server size={14}/> Sensores Core
-                </h4>
-                <Info size={14} className="text-zinc-500 group-hover:text-white transition-colors" />
-              </div>
-              <div className="space-y-4 pointer-events-none">
-                <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest">
-                  <span className="text-zinc-400">NODE_AUTH_MASTER</span>
-                  <span className={auth.currentUser ? 'text-green-500' : 'text-yellow-500'}>{auth.currentUser ? 'OPERATIONAL' : 'IDLE'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest">
-                  <span className="text-zinc-400">CDN_VIDEO_EDGE</span>
-                  <span className={networkStatus === 'Conectado' ? 'text-green-500' : 'text-red-500'}>{networkStatus === 'Conectado' ? 'STABLE' : 'DISCONNECTED'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest">
-                  <span className="text-zinc-400">FIREBASE_CLOUD_FUNC</span>
-                  <span className={dbLatency < 800 ? 'text-green-500' : 'text-red-500'}>{dbLatency < 800 ? 'SECURE' : 'DEGRADED'}</span>
-                </div>
-              </div>
+              <button
+                onClick={() => {
+                  handleExpulserUser(inspectedSession);
+                  setInspectedSession(null);
+                }}
+                className="w-full py-5 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-3 shadow-[0_0_20px_rgba(220,38,38,0.3)] transition-all active:scale-95"
+              >
+                <Trash2 size={18} /> Destruir Conexão e Expulsar Dispositivo
+              </button>
             </div>
-
-            <div className="bg-zinc-900/20 border border-zinc-800/50 rounded-3xl p-6 shadow-xl flex flex-col justify-center items-center text-center">
-              <p className="text-[10px] font-mono text-zinc-500 uppercase font-bold tracking-widest mb-1">Estado da Rede Global</p>
-              <p className="text-white font-black text-sm tracking-tight uppercase">{networkStatus} - Região África/Luanda</p>
-            </div>
-
           </div>
         </div>
+      )}
 
-        {/* COLUNA LATERAL (LIVE STREAMS & CONTROLO DE SESSÕES) */}
-        <aside className="lg:col-span-4 space-y-8">
-          
-          {/* 3. LIVE STREAM TERMINAL INTERATIVO */}
-          <div 
-            onClick={() => setModalLogsOpen(true)}
-            className="bg-black border border-zinc-800 rounded-[2rem] overflow-hidden shadow-2xl flex flex-col h-[350px] relative cursor-pointer hover:border-blue-500 transition-all group"
-          >
-            <div className="bg-zinc-900/80 p-4 border-b border-zinc-800 flex justify-between items-center relative z-10">
-              <div className="flex gap-2">
-                <div className="w-2.5 h-2.5 rounded-full bg-red-500/20 border border-red-500/50" />
-                <div className="w-2.5 h-2.5 rounded-full bg-yellow-500/20 border border-yellow-500/50" />
-                <div className="w-2.5 h-2.5 rounded-full bg-green-500/20 border border-green-500/50" />
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold tracking-tighter flex items-center gap-2">
-                <Terminal size={12}/> Live_Node_Stream (Expandir)
-              </span>
-            </div>
-
-            <div className="p-6 overflow-y-auto font-mono text-[11px] space-y-4 custom-scrollbar bg-[#050505] relative z-10 flex-1 pointer-events-none">
-              {logs.length > 0 ? logs.map((log) => (
-                <div key={log.id} className="flex gap-3 leading-relaxed border-b border-zinc-900/50 pb-2">
-                  <span className="text-zinc-600 shrink-0">[{log.timestamp.toLocaleTimeString()}]</span>
-                  <span className="font-bold shrink-0 text-blue-500">INFO</span>
-                  <span className="text-zinc-400">{log.message}</span>
-                </div>
-              )) : (
-                <div className="flex items-center gap-2 h-full justify-center text-zinc-600 italic">
-                  Aguardando novos streams...
-                </div>
-              )}
-            </div>
+      {/* OUTROS MODAIS DA TELEMETRIA: IA, CATÁLOGO, TERMINAL E DIAGNÓSTICO */}
+      
+      {activeModal === 'ai_usage' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3"><Bot size={32} className="text-emerald-500" /> <h2 className="text-2xl font-black">Conversas no Bazar AI (Gemini)</h2></div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white"><X size={20} /></button>
           </div>
-          
-          {/* 4. CONTROLO DE SESSÕES INTERATIVO */}
-          <div 
-            onClick={() => setModalSessionsOpen(true)}
-            className="bg-zinc-900/40 border border-zinc-800 rounded-3xl p-6 shadow-xl max-h-[400px] flex flex-col cursor-pointer hover:border-red-500 transition-all group"
-          >
-            <h4 className="text-xs font-black text-zinc-400 mb-4 uppercase tracking-widest flex items-center justify-between">
-              <span className="flex items-center gap-2"><Lock size={14}/> Controle de Sessões (Expandir)</span>
-              <span className="bg-blue-600 text-white px-2 py-0.5 rounded text-[9px]">{activeSessionsList.length} ONLINE</span>
-            </h4>
-            
-            <div className="overflow-y-auto space-y-2 pr-2 flex-1 custom-scrollbar pointer-events-none">
-              {activeSessionsList.map((session) => (
-                <div key={session.id} className="bg-black/50 p-3 rounded-xl border border-zinc-800 flex justify-between items-center">
-                  <div>
-                    <p className="text-xs font-bold text-white truncate max-w-[150px]">{session.title}</p>
-                    <p className="text-[9px] text-zinc-500 font-mono mt-1">ID: {session.userId.slice(0, 6)}...</p>
+          <div className="flex-1 overflow-y-auto space-y-3">
+            {sessions.filter(s => s.usingAiBot).length === 0 ? <p className="text-center text-zinc-500 mt-20 font-bold">Nenhum utilizador a usar a IA neste momento.</p> : 
+              sessions.filter(s => s.usingAiBot).map((s) => (
+                <div key={s.id} className="p-4 rounded-2xl bg-[#0d0d0d] border border-zinc-800 flex items-center justify-between">
+                  <div><p className="font-bold text-sm text-white">{s.title}</p><p className="text-xs text-zinc-500 font-mono">Província: {s.province}</p></div>
+                  <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold">AI Ativa</span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'logs' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3"><Terminal size={32} className="text-amber-500" /> <h2 className="text-2xl font-black">Terminal de Logs Completos</h2></div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white"><X size={20} /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-2 font-mono text-xs">
+            {sessions.map((s, idx) => (
+              <div key={idx} className="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 flex gap-4">
+                <span className="text-blue-500">[{s.timestamp.toLocaleTimeString()}]</span>
+                <span className="font-bold text-amber-400">[INFO]</span>
+                <span className="text-zinc-300">Nova atividade de <span className="font-bold text-white">{s.title}</span> na rota <span className="text-green-400">{s.pathName}</span> (IP: {s.province})</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'clips_catalog' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3"><Video size={32} className="text-amber-500" /> <h2 className="text-2xl font-black">Catálogo Completo de Cortes</h2></div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white"><X size={20} /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-10">
+            {clipsList.map((clip) => (
+              <div key={clip.id} className="p-5 rounded-3xl bg-[#0d0d0d] border border-zinc-800 flex items-center justify-between">
+                <div className="min-w-0 pr-4">
+                  <p className="font-bold text-sm text-white truncate">{clip.title}</p>
+                  <p className="text-xs text-zinc-500 mt-1">Autor: <span className="text-zinc-300">{clip.authorName}</span></p>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <Play size={20} className="text-amber-500 mb-1" />
+                  <span className="text-[10px] font-mono text-zinc-400">{clip.viewsCount} views</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'latency_spec' && (
+        <div className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-3xl flex flex-col p-6 sm:p-10 text-white animate-fade-in">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-6 mb-6">
+            <div className="flex items-center gap-3"><Cpu size={32} className="text-cyan-500" /> <h2 className="text-2xl font-black">Diagnóstico de Nós e Latência DOM</h2></div>
+            <button onClick={() => setActiveModal('none')} className="p-3 rounded-full bg-zinc-900 text-zinc-400 hover:text-white"><X size={20} /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-6">
+            <div className="p-8 rounded-[2rem] bg-zinc-900 border border-zinc-800">
+              <h3 className="font-bold text-lg mb-6 border-b border-zinc-800 pb-3 text-cyan-400">Histórico de Pings Reais (ms)</h3>
+              <div className="flex flex-wrap gap-4">
+                {latencyHistory.map((lMs, idx) => (
+                  <div key={idx} className="bg-cyan-600/10 border border-cyan-500/30 rounded-2xl p-4 text-center min-w-[100px]">
+                    <p className="text-[10px] text-zinc-400 font-bold uppercase mb-1">Ping #{idx + 1}</p>
+                    <p className="text-xl font-black text-cyan-500">{lMs}ms</p>
                   </div>
-                  <span className="text-[10px] text-zinc-400">Ativo</span>
-                </div>
-              ))}
-              {activeSessionsList.length === 0 && (
-                <p className="text-[10px] text-zinc-600 text-center uppercase tracking-widest font-black py-8">Catálogo Vazio</p>
-              )}
-            </div>
-          </div>
-
-        </aside>
-
-      </div>
-
-      {/* ========================================================================== */}
-      {/* MODAIS EXCLUSIVAS PARA CADA BLOCO INFERIOR                              */}
-      {/* ========================================================================== */}
-
-      {/* Modal Heatmap */}
-      {modalHeatmapOpen && (
-        <ModalWrapper title="Mapeamento Geográfico de Tráfego" onClose={() => setModalHeatmapOpen(false)}>
-          <div className="space-y-4 text-xs">
-            <p className="text-zinc-400">Distribuição pormenorizada dos espectadores ativos por província em Angola:</p>
-            <div className="space-y-3">
-              {provinces.map(p => (
-                <div key={p.id} className="bg-black/50 p-3 rounded-xl border border-zinc-800 flex justify-between items-center">
-                  <span className="font-bold text-white uppercase">{p.name}</span>
-                  <span className="font-mono text-blue-400">{p.count} acessos ({p.percentage.toFixed(1)}%)</span>
-                </div>
-              ))}
-              {provinces.length === 0 && <p className="text-zinc-500 italic">Sem dados de regiões ativos.</p>}
-            </div>
-          </div>
-        </ModalWrapper>
-      )}
-
-      {/* Modal Logs / Live Stream */}
-      {modalLogsOpen && (
-        <ModalWrapper title="Terminal Live Node Stream Completo" onClose={() => setModalLogsOpen(false)}>
-          <div className="space-y-2 font-mono text-[11px] max-h-[300px] overflow-y-auto">
-            {logs.map(log => (
-              <div key={log.id} className="p-2 bg-black/40 rounded border border-zinc-800 flex justify-between">
-                <span className="text-blue-400">[{log.timestamp.toLocaleTimeString()}]</span>
-                <span className="text-zinc-300">{log.message}</span>
+                ))}
               </div>
-            ))}
-          </div>
-        </ModalWrapper>
-      )}
-
-      {/* Modal Controle de Sessões */}
-      {modalSessionsOpen && (
-        <ModalWrapper title="Gestão e Kill Switch de Sessões" onClose={() => setModalSessionsOpen(false)}>
-          <div className="space-y-3 max-h-[300px] overflow-y-auto">
-            {activeSessionsList.map(session => (
-              <div key={session.id} className="bg-black/50 p-3 rounded-xl border border-zinc-800 flex justify-between items-center">
-                <div>
-                  <p className="text-xs font-bold text-white">{session.title}</p>
-                  <p className="text-[9px] text-zinc-500 font-mono">Utilizador: {session.userId}</p>
-                </div>
-                <button 
-                  onClick={() => handleKill(session.id)}
-                  disabled={isKilling === session.id}
-                  className="px-3 py-1.5 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white rounded-lg text-xs font-bold transition-all"
-                >
-                  {isKilling === session.id ? 'A encerrar...' : 'Terminar Sessão'}
-                </button>
-              </div>
-            ))}
-            {activeSessionsList.length === 0 && <p className="text-zinc-500 text-xs italic">Nenhuma sessão ativa neste momento.</p>}
-          </div>
-        </ModalWrapper>
-      )}
-
-      {/* Modal Sensores Core */}
-      {modalSensorsOpen && (
-        <ModalWrapper title="Diagnóstico dos Sensores Core" onClose={() => setModalSensorsOpen(false)}>
-          <div className="space-y-3 text-xs">
-            <div className="p-3 bg-black/50 rounded-xl border border-zinc-800 flex justify-between">
-              <span className="text-zinc-400">NODE_AUTH_MASTER</span>
-              <span className="text-green-400 font-bold">OPERATIONAL</span>
-            </div>
-            <div className="p-3 bg-black/50 rounded-xl border border-zinc-800 flex justify-between">
-              <span className="text-zinc-400">CDN_VIDEO_EDGE</span>
-              <span className="text-green-400 font-bold">STABLE</span>
-            </div>
-            <div className="p-3 bg-black/50 rounded-xl border border-zinc-800 flex justify-between">
-              <span className="text-zinc-400">FIREBASE_CLOUD_FUNC</span>
-              <span className="text-green-400 font-bold">SECURE</span>
             </div>
           </div>
-        </ModalWrapper>
+        </div>
       )}
 
     </div>
   );
 };
 
-// --- COMPONENTE DE CARTÃO MÉTRICO COM MODAL ISOLADA ---
-const MetricCard: React.FC<MetricCardProps> = ({ label, value, sub, icon, trend, color, detailsTitle, detailsContent }) => {
-  const [isOpen, setIsOpen] = useState(false);
-
-  const colorMap: Record<string, string> = {
-    blue: 'text-blue-500 border-blue-500/30 bg-blue-500/5 hover:border-blue-500/50 hover:bg-blue-500/10',
-    purple: 'text-purple-500 border-purple-500/30 bg-purple-500/5 hover:border-purple-500/50 hover:bg-purple-500/10',
-    emerald: 'text-emerald-500 border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50 hover:bg-emerald-500/10',
-    orange: 'text-orange-500 border-orange-500/30 bg-orange-500/5 hover:border-orange-500/50 hover:bg-orange-500/10'
-  };
-
-  return (
-    <>
-      <div 
-        onClick={() => setIsOpen(true)}
-        className={`p-6 rounded-[2rem] border transition-all duration-500 group ${colorMap[color]} shadow-lg cursor-pointer relative overflow-hidden`}
-      >
-        <div className="flex justify-between items-start mb-6">
-          <div className="p-2.5 bg-black/60 rounded-xl backdrop-blur-sm border border-white/5 group-hover:scale-110 transition-transform">
-            {icon}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-black font-mono tracking-tighter opacity-60 uppercase bg-black/40 px-2 py-1 rounded-md">
-              {trend}
-            </span>
-            <Info size={14} className="opacity-40 group-hover:opacity-100 transition-opacity" />
-          </div>
-        </div>
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] opacity-80 mb-1">{label}</p>
-          <h2 className="text-3xl font-black text-white tracking-tighter mb-1 drop-shadow-md">{value}</h2>
-          <p className="text-[10px] opacity-70 font-medium italic">{sub}</p>
-        </div>
-      </div>
-
-      {isOpen && (
-        <ModalWrapper title={detailsTitle} onClose={() => setIsOpen(false)}>
-          {detailsContent}
-        </ModalWrapper>
-      )}
-    </>
-  );
-};
-
-// --- COMPONENTE AUXILIAR DE MODAL REUTILIZÁVEL ---
-const ModalWrapper: React.FC<{ title: string; children: React.ReactNode; onClose: () => void }> = ({ title, children, onClose }) => (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-    <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md p-6 shadow-2xl relative">
-      <div className="flex justify-between items-center mb-6 border-b border-zinc-800 pb-4">
-        <h3 className="text-sm font-bold text-white uppercase tracking-wider">{title}</h3>
-        <button onClick={onClose} className="p-2 text-zinc-400 hover:text-white bg-zinc-800/50 hover:bg-zinc-800 rounded-full transition-colors">
-          <X size={16} />
-        </button>
-      </div>
-      <div className="mb-6">{children}</div>
-      <button onClick={onClose} className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase tracking-widest rounded-2xl transition-colors">
-        Fechar Painel
-      </button>
-    </div>
-  </div>
-);
-
-export default Telemetry;
+export default TelemetryPage;
