@@ -2,24 +2,42 @@
 <html lang="pt-AO">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bazar TV</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Bazar Social</title>
+    <meta
+      name="description"
+      content="Bazar Social — Rede social angolana de vídeos curtos verticais, stories e comunidades em ecrã inteiro."
+    />
+    <meta property="og:title" content="Bazar Social" />
+    <meta
+      property="og:description"
+      content="Vídeos curtos verticais, stories de 24h e comunidades ao vivo em Angola."
+    />
+    <meta property="og:type" content="website" />
 
-    <!-- LIGAÇÃO PARA O PWA (APP INSTALÁVEL) -->
+    <!-- PWA FULL-SCREEN (ANDROID + IOS SAFARI) -->
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#dc2626" />
-    
-    <script type="module" crossorigin src="/assets/index-CKn2teeS.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-Bez5iINc.css">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Bazar Social" />
+    <script type="module" crossorigin src="/assets/index-CR9jBdy8.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-JuZN9ouR.css">
     <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
     <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
-  </head>
-  <body>
+  <link rel="manifest" href="/manifest.json"></head>
+  <body class="bg-[#050505] text-white antialiased">
     <div id="root"></div>
-    
-    <!-- A barra "/" foi adicionada aqui para evitar o ecrã branco nas rotas -->
+
+    <!-- A barra "/" evita ecrã branco nas rotas SPA -->
     <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
-    <script nomodule crossorigin id="vite-legacy-polyfill" src="/assets/polyfills-legacy-DftK3wt-.js"></script>
-    <script nomodule crossorigin id="vite-legacy-entry" data-src="/assets/index-legacy-CfPsEgE9.js">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
+    <script nomodule crossorigin id="vite-legacy-polyfill" src="/assets/polyfills-legacy-D9Q7i4p8.js"></script>
+    <script nomodule crossorigin id="vite-legacy-entry" data-src="/assets/index-legacy-B_1vXaT9.js">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
   </body>
 </html>
