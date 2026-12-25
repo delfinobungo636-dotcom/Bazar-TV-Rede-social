@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../modules/auth/auth.hooks';
 import PWAInstallButton from '../../../shared/components/PWAInstallButton';
 import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
+import { useImmersiveHeader } from '../../../shared/hook/useImmersiveHeader';
 
 // ==========================================
 // 1. HOOK AUTOMÁTICO DIA/NOITE
@@ -28,13 +29,18 @@ const useTimeBasedTheme = (): boolean => {
 interface NavbarProps {
   onOpenLogin: () => void;
   onOpenPlans: () => void;
+  locked?: boolean;
 }
 
-const Navbar = ({ onOpenLogin, onOpenPlans }: NavbarProps) => {
+const Navbar = ({ onOpenLogin, onOpenPlans, locked = false }: NavbarProps) => {
   const [isScrolled, setIsScrolled] = useState(false);
   const { user } = useAuth();
   const navigate = useNavigate();
   const isDay = useTimeBasedTheme();
+  const { isVisible: isHeaderVisible, bindHover } = useImmersiveHeader({
+    hideDelayMs: 2000,
+    locked,
+  });
 
   const handleScroll = useCallback(() => {
     setIsScrolled(window.scrollY > 10);
@@ -54,7 +60,11 @@ const Navbar = ({ onOpenLogin, onOpenPlans }: NavbarProps) => {
 
   return (
     <nav
-      className={`fixed top-0 left-0 w-full z-50 transition-all duration-300 pointer-events-none ${navBackground}`}
+      {...bindHover}
+      aria-hidden={!isHeaderVisible}
+      className={`fixed top-0 left-0 w-full z-50 transition-all duration-500 ease-out will-change-transform pointer-events-none ${navBackground} ${
+        isHeaderVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-full'
+      }`}
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div className="w-full h-16 md:h-20 px-3 md:px-4 flex items-center justify-between max-w-7xl mx-auto">
@@ -62,7 +72,10 @@ const Navbar = ({ onOpenLogin, onOpenPlans }: NavbarProps) => {
         {/* LOGO (Esquerda) */}
         <button
           type="button"
-          className="flex items-center cursor-pointer select-none pointer-events-auto pl-1 md:pl-2 active:scale-95 transition-transform"
+          tabIndex={isHeaderVisible ? 0 : -1}
+          className={`flex items-center cursor-pointer select-none pl-1 md:pl-2 active:scale-95 transition-transform ${
+            isHeaderVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
           onClick={() => navigate('/')}
           aria-label="Bazar Social"
         >
@@ -70,7 +83,11 @@ const Navbar = ({ onOpenLogin, onOpenPlans }: NavbarProps) => {
         </button>
 
         {/* BOTÕES (Direita) */}
-        <div className="flex items-center gap-2 md:gap-4 pointer-events-auto pr-1 md:pr-2">
+        <div
+          className={`flex items-center gap-2 md:gap-4 pr-1 md:pr-2 ${
+            isHeaderVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
 
           {/* 1. Seta discreta de download apenas na 1ª visita (quem ainda não baixou a app) */}
           <PWAInstallButton firstVisitOnly={true} />

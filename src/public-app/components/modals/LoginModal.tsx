@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Loader2, CheckCircle2 } from 'lucide-react';
 import { auth } from '../../../shared/services/firebase';
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
+import { ensureUserProfileDocument } from '../../../shared/services/userSyncService';
 import { useNavigate } from 'react-router-dom';
 import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
@@ -47,7 +48,8 @@ const LoginModal = ({ isOpen, onClose, onSwitchToRegister }: LoginModalProps) =>
     setIsConfigError(false);
 
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      void ensureUserProfileDocument(cred.user);
       navigate('/clips');
       onClose();
     } catch (err: unknown) {

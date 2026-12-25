@@ -11,6 +11,7 @@ import SearchPage from '../../pages/ClipsFeed/SearchPage';
 import { useAuthContext } from '../../../shared/context/AuthContext';
 import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 import { useModalBackHandler } from '../../../shared/hook/useModalBackHandler';
+import { useImmersiveHeader } from '../../../shared/hook/useImmersiveHeader';
 
 const UserNavbar = () => {
   const navigate = useNavigate();
@@ -25,6 +26,10 @@ const UserNavbar = () => {
   const [unreadCount, setUnreadCount] = useState(0);
 
   const isProfilePage = location.pathname.includes('/profile');
+  const { isVisible: isHeaderVisible, bindHover } = useImmersiveHeader({
+    hideDelayMs: 2000,
+    locked: isFriendsOpen || isGroupsOpen || isSearchOpen,
+  });
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -65,19 +70,32 @@ const UserNavbar = () => {
   return (
     <>
       <nav
-        className={`fixed top-0 w-full z-[100] px-4 md:px-10 pb-3 flex items-center justify-between ${navThemeClass} pointer-events-none`}
+        {...bindHover}
+        aria-hidden={!isHeaderVisible}
+        className={`fixed top-0 left-0 w-full z-[100] px-4 md:px-10 pb-3 flex items-center justify-between ${navThemeClass} transition-all duration-500 ease-out will-change-transform ${
+          isHeaderVisible
+            ? 'opacity-100 translate-y-0 pointer-events-none'
+            : 'opacity-0 -translate-y-full pointer-events-none'
+        }`}
         style={{ paddingTop: 'calc(0.65rem + env(safe-area-inset-top, 0px))' }}
       >
         <button
           type="button"
-          className="cursor-pointer select-none drop-shadow-md pointer-events-auto flex items-center active:scale-95 transition-transform"
+          tabIndex={isHeaderVisible ? 0 : -1}
+          className={`cursor-pointer select-none drop-shadow-md flex items-center active:scale-95 transition-transform ${
+            isHeaderVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
           onClick={() => navigate('/clips')}
           aria-label="Bazar Social — Início"
         >
           <BazarSocialLogo variant="dark" size="sm" />
         </button>
 
-        <div className="flex items-center gap-1.5 md:gap-3 pointer-events-auto">
+        <div
+          className={`flex items-center gap-1.5 md:gap-3 ${
+            isHeaderVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           {isAdmin && (
             <button
               type="button"

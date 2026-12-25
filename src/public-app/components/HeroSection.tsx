@@ -7,7 +7,7 @@ interface HeroSectionProps {
 
 const HeroSection = ({ onStart }: HeroSectionProps) => {
   return (
-    <div className="relative h-[92vh] min-h-[600px] w-full bg-[#050505] overflow-hidden flex flex-col justify-end">
+    <div className="relative min-h-[100dvh] w-full bg-[#050505] overflow-hidden flex flex-col justify-end">
       
       {/* 1. FUNDO COM PROFUNDIDADE CINEMATOGRÁFICA (VIGNETTE + SCALE) */}
       <div className="absolute inset-0 z-0 pointer-events-none">

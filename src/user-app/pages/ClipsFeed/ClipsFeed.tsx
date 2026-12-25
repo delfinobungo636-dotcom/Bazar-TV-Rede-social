@@ -68,7 +68,7 @@ interface StoryInfo {
   viewedBy?: string[];
 }
 
-const PHOTO_TOP_OFFSET_PX = 64;
+const PHOTO_TOP_OFFSET_PX = 0;
 const SWIPE_THRESHOLD_PX = 50;
 
 type ClipFeedCache = {
@@ -986,8 +986,6 @@ const ClipFeed: React.FC = () => {
       className="fixed inset-0 z-40 w-screen h-[100dvh] overflow-y-scroll overscroll-y-contain snap-y snap-mandatory bg-black text-white scrollbar-none select-none"
       style={{
         WebkitOverflowScrolling: 'touch',
-        paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
       }}
     >
       {clips.map((clip, idx) => {

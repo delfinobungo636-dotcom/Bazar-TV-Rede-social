@@ -5,6 +5,7 @@ import { doc, onSnapshot, updateDoc, arrayUnion, arrayRemove } from 'firebase/fi
 import { auth, db } from '../services/firebase';
 import { UserData } from '../types';
 import { initPushNotifications, removePushToken } from '../../user-app/pages/ClipsFeed/PushNotification';
+import { ensureUserProfileDocument } from '../services/userSyncService';
 
 export const ADMIN_FALLBACK_EMAIL = 'geral@bazartv-ao.com';
 
@@ -101,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     let unsubscribeFirestore: (() => void) | null = null;
+    const diagnosedUids = new Set<string>();
 
     const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
@@ -124,12 +126,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribeFirestore = onSnapshot(
         ref,
         (snap) => {
+          // Autodiagnóstico: se o utilizador existe no Auth mas falta o documento no Firestore, cria-o automaticamente
           if (!snap.exists()) {
+            if (!diagnosedUids.has(firebaseUser.uid)) {
+              diagnosedUids.add(firebaseUser.uid);
+              void ensureUserProfileDocument(firebaseUser);
+            }
             setLoading(false);
             return;
           }
 
           const data = snap.data() as SocialUserData;
+
+          // Repara campos essenciais em falta sem sobrescrever dados existentes
+          if (
+            !diagnosedUids.has(firebaseUser.uid) &&
+            (!data.uid || !data.name || !data.email || !data.role || !data.status)
+          ) {
+            diagnosedUids.add(firebaseUser.uid);
+            void ensureUserProfileDocument(firebaseUser);
+          }
+
           const userIsAdmin =
             data.role === 'admin' || firebaseUser.email === ADMIN_FALLBACK_EMAIL;
           let userIsExpired = false;
@@ -139,7 +156,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (endDate && new Date() > endDate) {
               userIsExpired = true;
             }
-            if (data.subscriptionStatus !== 'active' && data.plan !== 'membro') {
+            const normalizedPlan = (data.plan || 'membro').toLowerCase();
+            if (
+              data.subscriptionStatus &&
+              data.subscriptionStatus !== 'active' &&
+              normalizedPlan !== 'membro' &&
+              normalizedPlan !== 'criador'
+            ) {
               userIsExpired = true;
             }
           }
@@ -162,8 +185,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               premium: 2,
               familia: 4,
               membro: 2,
+              criador: 2,
             };
-            const planLimit = limits[data.plan?.toLowerCase() || 'membro'] || 1;
+            const planLimit = limits[data.plan?.toLowerCase() || 'membro'] || 2;
 
             if (sessions.length < planLimit) {
               updateDoc(ref, { active_sessions: arrayUnion(deviceId) }).catch(() => {});

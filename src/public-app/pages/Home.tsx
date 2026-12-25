@@ -18,12 +18,13 @@ const Home = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#141414] text-white font-sans overflow-x-hidden flex flex-col justify-between selection:bg-red-600/30">
+    <div className="min-h-[100dvh] bg-[#141414] text-white font-sans overflow-x-clip flex flex-col justify-between selection:bg-red-600/30">
       
-      {/* 1. Barra de Navegação */}
+      {/* 1. Barra de Navegação Imersiva (some após 2s para ecrã cheio até ao topo) */}
       <Navbar 
         onOpenLogin={() => setShowLogin(true)} 
-        onOpenPlans={() => setShowPlansModal(true)} 
+        onOpenPlans={() => setShowPlansModal(true)}
+        locked={showLogin || showRegister || showPlansModal}
       />
 
       {/* 2. Hero Section (Preenche o topo com o visual de impacto) */}

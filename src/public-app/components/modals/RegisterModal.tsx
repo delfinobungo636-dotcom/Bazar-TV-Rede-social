@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { X, Loader2, AlertCircle, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
-import { auth, db } from '../../../shared/services/firebase';
-import { createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { auth } from '../../../shared/services/firebase';
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile } from 'firebase/auth';
+import { ensureUserProfileDocument } from '../../../shared/services/userSyncService';
 import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
 interface RegisterModalProps {
@@ -58,16 +58,10 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }: RegisterModalProps)
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
+      const cleanName = name.trim();
 
-      await setDoc(doc(db, 'users', user.uid), {
-        uid: user.uid,
-        name: name.trim(),
-        email: user.email,
-        role: 'user',
-        status: 'active',
-        plan: 'criador',
-        createdAt: new Date(),
-      });
+      await updateProfile(user, { displayName: cleanName }).catch(() => {});
+      await ensureUserProfileDocument(user, { name: cleanName, plan: 'membro' });
 
       onClose();
     } catch (err: unknown) {
