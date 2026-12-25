@@ -38,12 +38,12 @@ interface StoredMessage {
   timestamp?: unknown;
 }
 
-// SUGESTÕES EXCLUSIVAS DA REDE SOCIAL BAZAR TV
+// SUGESTÕES EXCLUSIVAS DA REDE SOCIAL BAZAR SOCIAL
 const SUGGESTIONS = [
-  { emoji: '🎬', label: 'Publicar Cortes', q: 'Como gravar e publicar um Corte na Bazar TV com boa qualidade?' },
+  { emoji: '🎬', label: 'Publicar Cortes', q: 'Como gravar e publicar um Corte na Bazar Social com boa qualidade?' },
   { emoji: '🇦🇴', label: 'Monetização em Kwanzas', q: 'Como funciona a monetização de vídeos e recebimentos em Kwanzas (AOA)?' },
   { emoji: '🚀', label: 'Comunidades & Grupos', q: 'Como posso criar ou entrar em grupos de criadores na plataforma?' },
-  { emoji: '👑', label: 'Selo Verificado', q: 'Quais são os requisitos para ter a conta verificada na Bazar TV?' },
+  { emoji: '👑', label: 'Selo Verificado', q: 'Quais são os requisitos para ter a conta verificada na Bazar Social?' },
 ];
 
 const isStoredMessage = (value: unknown): value is StoredMessage => {
@@ -138,8 +138,8 @@ export default function ChatBotBazar({
 
       const firstName = userData?.displayName?.split(' ')[0] || userData?.name?.split(' ')[0] || 'criador';
       const greetingText = user 
-        ? `Olá, ${firstName}! 👋 Sou o ${botName}, o teu assistente inteligente no Bazar TV.\nComo posso ajudar-te a criar conteúdos, entender a monetização em Kwanzas ou navegar na plataforma hoje?`
-        : `Olá! 👋 Bem-vindo ao Bazar TV.\nSou o ${botName}. Posso tirar dúvidas sobre como criar a tua conta, explorar Cortes ou tornar-te um criador verificado!`;
+        ? `Olá, ${firstName}! 👋 Sou o ${botName}, o teu assistente inteligente na Bazar Social.\nComo posso ajudar-te a criar conteúdos, entender a monetização em Kwanzas ou navegar na plataforma hoje?`
+        : `Olá! 👋 Bem-vindo à Bazar Social.\nSou o ${botName}. Posso tirar dúvidas sobre como criar a tua conta, explorar Cortes ou tornar-te um criador verificado!`;
 
       const greeting: Message = {
         role: 'ai',
@@ -195,7 +195,7 @@ export default function ChatBotBazar({
   const clearHistory = useCallback(async () => {
     const greeting: Message = {
       role: 'ai',
-      text: 'Histórico limpo! Em que mais posso ajudar-te na tua jornada no Bazar TV?',
+      text: 'Histórico limpo! Em que mais posso ajudar-te na tua jornada na Bazar Social?',
       timestamp: Date.now(),
     };
 
@@ -231,7 +231,7 @@ export default function ChatBotBazar({
       if (provider !== 'gemini') throw new Error('Provider não suportado');
 
       // CONTEXTO DE SISTEMA ORIENTADO À REDE SOCIAL E MONETIZAÇÃO EM KWANZA
-      const socialContext = `Tu és o Bazar AI, assistente oficial da plataforma social e hub de vídeos verticais Bazar TV em Angola. Responde sempre em Português de Angola de forma clara, motivadora e amigável. A plataforma é focada em vídeos verticais (Cortes/Clips), publicação de fotos, stories, comunidades e monetização em Kwanzas (AOA).`;
+      const socialContext = `Tu és o Bazar AI, assistente oficial da plataforma social e hub de vídeos verticais Bazar Social em Angola. Responde sempre em Português de Angola de forma clara, motivadora e amigável. A plataforma é focada em vídeos verticais (Cortes/Clips), publicação de fotos, stories, comunidades e monetização em Kwanzas (AOA).`;
 
       const result = await assistant({
         prompt: `${socialContext}\n\nPergunta do Utilizador: ${trimmed}`,

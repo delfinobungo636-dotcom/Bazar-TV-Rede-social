@@ -1,0 +1,15 @@
+name = "bazar-tv-edge"
+main = "cloudflare/worker.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# Cloudflare Pages / Workers deployment settings
+# Configure secrets securely via:
+#   npx wrangler secret put UPSTASH_REDIS_REST_URL
+#   npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
+
+[vars]
+ALLOWED_ORIGIN = "*"
+FEED_CACHE_TTL_SECONDS = "45"
+PRESENCE_TTL_SECONDS = "65"
+SHARD_COUNT = "10"

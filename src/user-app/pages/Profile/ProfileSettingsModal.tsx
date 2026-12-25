@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Ban, Bell, ChevronLeft, ChevronRight, Clock, Globe, HelpCircle, History, Info, Lock, LogOut, MessageSquare, ShieldAlert, ShieldCheck, Smartphone, Sliders, Volume2, EyeOff } from 'lucide-react';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../shared/services/firebase';
+import { useModalBackHandler } from '../../../shared/hook/useModalBackHandler';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -74,18 +75,19 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({ isOp
   };
   const toggle = (key:SettingKey,current:boolean,setter:React.Dispatch<React.SetStateAction<boolean>>) => { const next=!current; setter(next); updateSetting(key,next,()=>setter(current)); };
   const goBack = () => section === 'main' ? onClose() : setSection('main');
+  useModalBackHandler(isOpen, goBack, 'profile-settings');
   if(!isOpen) return null;
   const titles:Record<Section,string>={main:'Definições e atividade',notifications:'Notificações',privacy:'Privacidade da conta',security:'Segurança e login',blocked:'Contas bloqueadas',language:'Idioma e traduções',support:'Ajuda e suporte',activity:'A tua atividade',usage:'Gestão de tempo'};
 
   return <div className={`fixed inset-0 z-[600] flex flex-col animate-fade-in ${isDay?'bg-[#f5f5f5] text-black':'bg-[#141414] text-white'}`} role="dialog" aria-modal="true">
     <header className={`flex items-center justify-between p-4 border-b shadow-sm ${isDay?'bg-white border-zinc-200':'bg-zinc-900 border-zinc-800'}`} style={{paddingTop:'max(env(safe-area-inset-top), 16px)'}}>
       <div className="flex items-center gap-3 min-w-0"><button type="button" onClick={goBack} className="p-2 -ml-2 rounded-full hover:bg-zinc-200 dark:hover:bg-zinc-800" aria-label="Voltar"><ChevronLeft size={24}/></button><h2 className="text-lg font-bold truncate">{titles[section]}</h2></div>
-      {section!=='main'&&<span className="text-[10px] font-bold text-zinc-500">Bazar TV</span>}
+      {section!=='main'&&<span className="text-[10px] font-bold text-zinc-500">Bazar Social</span>}
     </header>
     <main className="flex-1 overflow-y-auto p-4"><div className="max-w-2xl mx-auto w-full space-y-6 pb-8">
       {section==='main'&&<>
-        <section className={card(isDay)+' p-5'}><div className="flex items-start gap-3"><div className="w-11 h-11 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center"><Sliders size={21}/></div><div className="flex-1"><p className="font-black text-sm">Personaliza a tua experiência</p><p className="text-[11px] text-zinc-500 mt-1">Controla privacidade, notificações, segurança e a forma como interages com o Bazar TV.</p></div><span className="text-xs font-black text-blue-500">{profileProgress}%</span></div><div className="mt-4 h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"><div className="h-full bg-blue-600 rounded-full" style={{width:`${profileProgress}%`}}/></div></section>
-        <Group title="Como usas o Bazar TV">
+        <section className={card(isDay)+' p-5'}><div className="flex items-start gap-3"><div className="w-11 h-11 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center"><Sliders size={21}/></div><div className="flex-1"><p className="font-black text-sm">Personaliza a tua experiência</p><p className="text-[11px] text-zinc-500 mt-1">Controla privacidade, notificações, segurança e a forma como interages com o Bazar Social.</p></div><span className="text-xs font-black text-blue-500">{profileProgress}%</span></div><div className="mt-4 h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"><div className="h-full bg-blue-600 rounded-full" style={{width:`${profileProgress}%`}}/></div></section>
+        <Group title="Como usas o Bazar Social">
           <Row isDay={isDay} icon={<Activity size={20}/>} color="text-blue-500" title="A tua atividade" description="Histórico de visualizações, gostos e interações" onClick={()=>onOpenActivity?onOpenActivity():setSection('activity')}/>
           <Row isDay={isDay} icon={<Bell size={20}/>} color="text-indigo-500" title="Notificações" description={push||email?'Alguns alertas estão ativos':'Todas as notificações estão desativadas'} onClick={()=>setSection('notifications')}/>
           <Row isDay={isDay} icon={<Clock size={20}/>} color="text-amber-500" title="Gestão de tempo" description={usage?`${duration(usage)} utilizados hoje`:'Acompanhar tempo de utilização'} onClick={()=>setSection('usage')}/>
@@ -100,7 +102,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({ isOp
           <Row isDay={isDay} icon={<Smartphone size={20}/>} color="text-cyan-500" title="Poupar dados" description={dataSaver?'Qualidade otimizada para poupar dados':'Qualidade normal'} trailing={<Toggle checked={dataSaver} disabled={saving==='dataSaverEnabled'} onClick={()=>toggle('dataSaverEnabled',dataSaver,setDataSaver)}/>}/>
           <Row isDay={isDay} icon={<ShieldCheck size={20}/>} color="text-purple-500" title="Segurança e login" description={twoFactor?'Preferência ativada':'Proteção adicional disponível'} onClick={()=>setSection('security')}/>
         </Group>
-        <Group title="Mais informações e apoio"><Row isDay={isDay} icon={<HelpCircle size={20}/>} color="text-teal-500" title="Ajuda e suporte técnico" description="Assistente e suporte do Bazar TV" onClick={()=>setSection('support')}/></Group>
+        <Group title="Mais informações e apoio"><Row isDay={isDay} icon={<HelpCircle size={20}/>} color="text-teal-500" title="Ajuda e suporte técnico" description="Assistente e suporte do Bazar Social" onClick={()=>setSection('support')}/></Group>
         {onLogout&&<button type="button" onClick={onLogout} className="w-full py-3 rounded-2xl font-bold text-xs text-red-500 bg-red-500/10 hover:bg-red-500/20 flex items-center justify-center gap-2"><LogOut size={16}/>Terminar sessão na conta</button>}
       </>}
 
@@ -118,7 +120,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({ isOp
 
       {section==='usage'&&<div className="space-y-4"><InfoCard isDay={isDay} icon={<Clock size={19}/>} title="Gestão de tempo" text="O tempo abaixo só é mostrado quando existe um contador real no userData."/><div className={card(isDay)+' p-6 text-center'}><p className="text-[10px] uppercase tracking-wider font-bold text-zinc-500">Utilização hoje</p><p className="text-4xl font-black mt-2">{duration(usage)}</p><p className="text-xs text-zinc-500 mt-2">{usage?'Tempo registado pelo sistema.':'Ainda não existe tempo registado.'}</p></div><InfoCard isDay={isDay} icon={<Info size={17}/>} title="Como implementar" text="Liga o contador a sessões, reprodução e saída da aplicação. Evita estimar tempo apenas pelo número de aberturas."/></div>}
 
-      {section==='support'&&<div className="space-y-4"><div className={`${isDay?'bg-blue-50 border-blue-200':'bg-zinc-900 border-zinc-800'} p-6 rounded-3xl border text-center`}><div className="w-12 h-12 bg-blue-600 text-white rounded-2xl flex items-center justify-center mx-auto"><MessageSquare size={22}/></div><p className="font-black text-base mt-4">Suporte Bazar TV</p><p className="text-xs text-zinc-500 mt-2">Ajuda com conta, conteúdos, pagamentos ou funcionalidades.</p><button type="button" onClick={()=>{onClose();if(onOpenChatbot)onOpenChatbot();else onShowToast('O assistente ainda não está ligado.');}} className="w-full mt-5 bg-blue-600 text-white font-bold py-3 rounded-xl text-xs active:scale-95">Falar com o Assistente</button></div><InfoCard isDay={isDay} icon={<HelpCircle size={18}/>} title="Arquitetura" text="O chatbot pode ser ligado ao suporte, FAQ, pagamentos e diagnóstico técnico sem misturar essas funções com as definições da conta."/></div>}
+      {section==='support'&&<div className="space-y-4"><div className={`${isDay?'bg-blue-50 border-blue-200':'bg-zinc-900 border-zinc-800'} p-6 rounded-3xl border text-center`}><div className="w-12 h-12 bg-blue-600 text-white rounded-2xl flex items-center justify-center mx-auto"><MessageSquare size={22}/></div><p className="font-black text-base mt-4">Suporte Bazar Social</p><p className="text-xs text-zinc-500 mt-2">Ajuda com conta, conteúdos, pagamentos ou funcionalidades.</p><button type="button" onClick={()=>{onClose();if(onOpenChatbot)onOpenChatbot();else onShowToast('O assistente ainda não está ligado.');}} className="w-full mt-5 bg-blue-600 text-white font-bold py-3 rounded-xl text-xs active:scale-95">Falar com o Assistente</button></div><InfoCard isDay={isDay} icon={<HelpCircle size={18}/>} title="Suporte Integrado" text="Fala com o assistente para ajuda com conta, conteúdos, pagamentos ou diagnóstico técnico."/></div>}
     </div></main>
   </div>;
 };

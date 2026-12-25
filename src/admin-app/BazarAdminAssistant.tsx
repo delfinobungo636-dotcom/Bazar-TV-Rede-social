@@ -12,7 +12,7 @@ const BazarAdminAssistant = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<Message[]>([
-    { role: 'model', text: 'Bom dia, Chefia! O painel da Bazar TV está online. O que queres analisar hoje?' }
+    { role: 'model', text: 'Bom dia, Chefia! O painel da Bazar Social está online. O que queres analisar hoje?' }
   ]);
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -142,7 +142,7 @@ const BazarAdminAssistant = () => {
                 type="text" 
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Pergunta-me sobre a Bazar TV..."
+                placeholder="Pergunta-me sobre a Bazar Social..."
                 className="flex-1 bg-transparent text-white text-xs pl-3 outline-none"
                 disabled={isLoading}
               />

@@ -49,6 +49,8 @@ export const JoinRequests: React.FC<JoinRequestsProps> = ({
     return onSnapshot(q, (snap) => {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as JoinRequestItem[];
       setMyPendingRequests(list);
+    }, (err) => {
+      if (err.code !== 'permission-denied') console.warn('Erro ao ouvir pedidos pendentes:', err.message);
     });
   }, [myUid]);
 
@@ -70,6 +72,8 @@ export const JoinRequests: React.FC<JoinRequestsProps> = ({
         return { ...req, groupName: group?.name || 'Grupo' };
       });
       setIncomingRequests(enriched);
+    }, (err) => {
+      if (err.code !== 'permission-denied') console.warn('Erro ao ouvir pedidos recebidos:', err.message);
     });
   }, [groups, myAdminGroupIds]);
 

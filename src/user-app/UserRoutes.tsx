@@ -1,76 +1,125 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { auth } from "../shared/services/firebase";
-import { useAuth } from "../modules/auth/auth.hooks";
+import { useAuthContext } from "../shared/context/AuthContext";
 import { usePresenceTracker } from "../shared/hook/usePresenceTracker";
+import { usePageTelemetry } from "../admin-app/hooks/usePageTelemetry";
+import BazarSocialLogo from "../shared/components/BazarSocialLogo";
 
 // Layout & Segurança
 import UserLayout from "./components/layout/UserLayout";
 
-// User pages
+// User pages (carregamento imediato para experiência social instantânea)
 import UserDashboard from "./pages/Dashboard";
 import Profile from "./pages/Profile";
-
-// Scroll Vertical (Clips / Rede Social)
 import ClipsFeed from "./pages/ClipsFeed/ClipsFeed";
-
-// Search & Notifications
+import FriendsPage from "./pages/ClipsFeed/FriendsPage";
 import SearchPage from "./pages/SearchPage";
 import NotificationsPage from "./pages/NotificationPage";
-
-// Group Pages (Grupos da Comunidade)
 import GroupsPage from "./pages/GroupePages/GroupsPage";
 
-// Admin
-import AdminRoutes from "../admin-app/AdminRoutes";
+// Code-splitting: separa o bundle pesado do Admin para o user-app abrir instantaneamente
+const AdminRoutes = lazy(() => import("../admin-app/AdminRoutes"));
+
+const AdminLoadingFallback = () => (
+  <div className="min-h-[100dvh] bg-[#050505] flex flex-col items-center justify-center gap-4 text-white">
+    <BazarSocialLogo variant="dark" size="md" />
+    <div className="animate-spin rounded-full h-7 w-7 border-t-2 border-b-2 border-red-600" />
+    <p className="text-xs text-zinc-400">A carregar estúdio administrativo...</p>
+  </div>
+);
 
 const UserRoutes = () => {
-  // 🟢 RASTREADOR DE PRESENÇA EM TEMPO REAL
-  // Atualiza o pathName no Firestore a cada mudança de página
+  // Telemetria e presença unificadas em todas as rotas do User App
   usePresenceTracker();
+  usePageTelemetry();
 
-  const { user, userData } = useAuth();
+  const { userData, isAdmin } = useAuthContext();
   const navigate = useNavigate();
 
-  const isAdmin = userData?.role === "admin" || user?.email === "geral@bazartv-ao.com";
-  const currentStatus = userData?.status as string | undefined;
-  const hasPendingPayment = currentStatus === "waiting_payment" || currentStatus === "pending";
+  const currentStatus = String(userData?.status ?? "");
+  const hasPendingPayment =
+    currentStatus === "waiting_payment" || currentStatus === "pending";
+
+  const renderProfile = () => (
+    <Profile
+      onBack={() => window.history.back()}
+      onLogout={() => auth.signOut()}
+      onUpdateUser={() => {}}
+    />
+  );
 
   return (
     <Routes>
-      <Route path="/admin/*" element={isAdmin ? <AdminRoutes /> : <Navigate to="/" replace />} />
+      {/* Área exclusiva de Administração (lazy-loaded e estritamente isolada) */}
+      <Route
+        path="/admin/*"
+        element={
+          isAdmin ? (
+            <Suspense fallback={<AdminLoadingFallback />}>
+              <AdminRoutes />
+            </Suspense>
+          ) : (
+            <Navigate to="/clips" replace />
+          )
+        }
+      />
 
       <Route element={<UserLayout />}>
-
         {hasPendingPayment && !isAdmin ? (
           <>
             <Route index element={<ClipsFeed />} />
             <Route path="clips" element={<ClipsFeed />} />
-            
-            <Route path="profile" element={<Profile onBack={() => window.history.back()} onLogout={() => auth.signOut()} onUpdateUser={() => { }} />} />
-            <Route path="profile/:userId" element={<Profile onBack={() => window.history.back()} onLogout={() => auth.signOut()} onUpdateUser={() => { }} />} />
-            
+            <Route path="notifications" element={<NotificationsPage />} />
+            <Route path="profile" element={renderProfile()} />
+            <Route path="profile/:userId" element={renderProfile()} />
             <Route path="*" element={<Navigate to="/clips" replace />} />
           </>
         ) : (
           <>
+            <Route
+              index
+              element={
+                isAdmin ? <Navigate to="/admin/dashboard" replace /> : <ClipsFeed />
+              }
+            />
             <Route path="clips" element={<ClipsFeed />} />
-            <Route index element={isAdmin ? <Navigate to="/admin" replace /> : <ClipsFeed />} />
             <Route path="dashboard" element={<UserDashboard />} />
-            
-            {/* ROTAS DA REDE SOCIAL */}
+
+            {/* Rotas da Rede Social */}
             <Route path="search" element={<SearchPage />} />
             <Route path="notifications" element={<NotificationsPage />} />
-            <Route path="groups" element={<GroupsPage isOpen={true} onClose={() => navigate('/clips')} />} />
-            <Route path="groups/:groupId" element={<GroupsPage isOpen={true} onClose={() => navigate('/groups')} />} />
+            <Route
+              path="friends"
+              element={
+                <FriendsPage isOpen={true} onClose={() => navigate("/clips")} />
+              }
+            />
+            <Route
+              path="groups"
+              element={
+                <GroupsPage isOpen={true} onClose={() => navigate("/clips")} />
+              }
+            />
+            <Route
+              path="grupos"
+              element={
+                <GroupsPage isOpen={true} onClose={() => navigate("/clips")} />
+              }
+            />
+            <Route
+              path="groups/:groupId"
+              element={
+                <GroupsPage isOpen={true} onClose={() => navigate("/groups")} />
+              }
+            />
 
-            <Route path="profile" element={<Profile onBack={() => window.history.back()} onLogout={() => auth.signOut()} onUpdateUser={() => { }} />} />
-            <Route path="profile/:userId" element={<Profile onBack={() => window.history.back()} onLogout={() => auth.signOut()} onUpdateUser={() => { }} />} />
+            <Route path="profile" element={renderProfile()} />
+            <Route path="profile/:userId" element={renderProfile()} />
 
             <Route path="*" element={<Navigate to="/clips" replace />} />
           </>
         )}
-
       </Route>
     </Routes>
   );

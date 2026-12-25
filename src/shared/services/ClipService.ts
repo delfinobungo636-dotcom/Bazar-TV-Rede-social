@@ -1,5 +1,13 @@
-import { collection, doc, setDoc, deleteDoc, updateDoc, writeBatch, serverTimestamp, increment } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  writeBatch,
+  serverTimestamp,
+  increment,
+} from 'firebase/firestore';
 import { db } from './firebase';
+import { COLLECTIONS, slugifyProvince } from '../db/nosqlSchema';
+import { publishClipToFeedBuckets } from './scalableEngagementService';
 
 export interface ClipItem {
   id: string;
@@ -8,40 +16,95 @@ export interface ClipItem {
   videoUrl: string;
   posterUrl?: string;
   tags?: string;
+  province?: string;
   publisherId: string;
-  createdAt?: any;
+  createdAt?: unknown;
   viewsCount?: number;
   commentsCount?: number;
   likes?: number;
 }
 
-// Publica o corte unificando no feed global (clips) e nos cortes do próprio utilizador
-export const publicarCorte = async (userId: string, videoData: { url: string; title: string; description?: string; thumbnail?: string; tags?: string }) => {
+/**
+ * Publica o corte usando estrutura NoSQL particionada de baixa latência:
+ * - `clips/{clipId}`: documento enxuto (<1KB), sem arrays ilimitados (likedBy/viewedBy removidos)
+ * - `user_vault/{userId}/published/{clipId}` + compat `users/{userId}/meusCortes/{clipId}`
+ * - `feed_buckets/global` + `feed_buckets/{provinceSlug}` + `clip_metrics/{clipId}`
+ * - Sincronização imediata para Cloudflare + Upstash Redis
+ */
+export const publicarCorte = async (
+  userId: string,
+  videoData: {
+    url: string;
+    title: string;
+    description?: string;
+    thumbnail?: string;
+    tags?: string;
+    province?: string;
+    authorName?: string;
+    authorImage?: string;
+  }
+) => {
   try {
     const batch = writeBatch(db);
-    const globalCortesRef = doc(collection(db, 'clips')); 
-    const userProfileRef = doc(collection(db, `users/${userId}/meusCortes`), globalCortesRef.id);
+    const globalCortesRef = doc(collection(db, COLLECTIONS.CLIPS));
+    const userVaultRef = doc(collection(db, COLLECTIONS.userPublishedClips(userId)), globalCortesRef.id);
+    const userProfileCompatRef = doc(collection(db, `users/${userId}/meusCortes`), globalCortesRef.id);
 
-    const novoCorte = {
+    const createdAtMs = Date.now();
+    const province = videoData.province || 'Angola';
+    const provinceSlug = slugifyProvince(province);
+
+    const leanClipDoc = {
       publisherId: userId,
+      authorName: videoData.authorName || '',
+      authorImage: videoData.authorImage || '',
       videoUrl: videoData.url,
       title: videoData.title,
       description: videoData.description || '',
       posterUrl: videoData.thumbnail || '',
+      coverUrl: videoData.thumbnail || '',
       tags: videoData.tags || 'BAZAR TV • COMUNIDADE',
+      province,
+      provinceSlug,
+      schemaVersion: 2,
       createdAt: serverTimestamp(),
-      likedBy: [],
-      savedBy: [],
-      viewedBy: [],
-      guestViewedBy: [],
+      createdAtMs,
       viewsCount: 0,
+      likesCount: 0,
+      savesCount: 0,
       commentsCount: 0,
-      completionsCount: 0
+      sharesCount: 0,
+      completionsCount: 0,
     };
 
-    batch.set(globalCortesRef, novoCorte);
-    batch.set(userProfileRef, novoCorte);
+    batch.set(globalCortesRef, leanClipDoc);
+    batch.set(userVaultRef, {
+      clipId: globalCortesRef.id,
+      title: leanClipDoc.title,
+      coverUrl: leanClipDoc.coverUrl,
+      videoUrl: leanClipDoc.videoUrl,
+      province,
+      createdAt: serverTimestamp(),
+      createdAtMs,
+    });
+    batch.set(userProfileCompatRef, leanClipDoc);
+
     await batch.commit();
+
+    // Fan-out assíncrono para buckets regionais, pasta de métricas e cache Upstash Redis
+    void publishClipToFeedBuckets({
+      clipId: globalCortesRef.id,
+      publisherId: userId,
+      authorName: videoData.authorName,
+      authorImage: videoData.authorImage,
+      title: videoData.title,
+      description: videoData.description,
+      videoUrl: videoData.url,
+      coverUrl: videoData.thumbnail,
+      province,
+      createdAtMs,
+    });
+
     return { sucesso: true, id: globalCortesRef.id };
   } catch (error) {
     console.error('Erro ao publicar corte social:', error);
@@ -49,29 +112,62 @@ export const publicarCorte = async (userId: string, videoData: { url: string; ti
   }
 };
 
-// Sistema de Seguidores Social (Following / Followers)
+// Sistema de Seguidores Social (Following / Followers) em batch atómico
 export const seguirUtilizador = async (currentUserId: string, targetUserId: string) => {
   if (currentUserId === targetUserId) return;
-  const followingRef = doc(db, `users/${currentUserId}/following`, targetUserId);
-  const followerRef = doc(db, `users/${targetUserId}/followers`, currentUserId);
+  const batch = writeBatch(db);
 
-  await setDoc(followingRef, { timestamp: serverTimestamp() });
-  await setDoc(followerRef, { timestamp: serverTimestamp() });
+  batch.set(doc(db, `users/${currentUserId}/following`, targetUserId), {
+    timestamp: serverTimestamp(),
+  });
+  batch.set(doc(db, COLLECTIONS.userFollowing(currentUserId), targetUserId), {
+    targetUserId,
+    timestamp: serverTimestamp(),
+  });
+  batch.set(doc(db, `users/${targetUserId}/followers`, currentUserId), {
+    timestamp: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'users', currentUserId),
+    { followingCount: increment(1) },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, 'users', targetUserId),
+    { followersCount: increment(1) },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, COLLECTIONS.CREATOR_STATS, targetUserId),
+    { followersCount: increment(1), updatedAt: serverTimestamp() },
+    { merge: true }
+  );
 
-  // Incrementa contadores nas respetivas contas
-  await updateDoc(doc(db, 'users', currentUserId), { followingCount: increment(1) });
-  await updateDoc(doc(db, 'users', targetUserId), { followersCount: increment(1) });
+  await batch.commit();
 };
 
 export const deixarDeSeguirUtilizador = async (currentUserId: string, targetUserId: string) => {
   if (currentUserId === targetUserId) return;
-  const followingRef = doc(db, `users/${currentUserId}/following`, targetUserId);
-  const followerRef = doc(db, `users/${targetUserId}/followers`, currentUserId);
+  const batch = writeBatch(db);
 
-  await deleteDoc(followingRef);
-  await deleteDoc(followerRef);
+  batch.delete(doc(db, `users/${currentUserId}/following`, targetUserId));
+  batch.delete(doc(db, COLLECTIONS.userFollowing(currentUserId), targetUserId));
+  batch.delete(doc(db, `users/${targetUserId}/followers`, currentUserId));
+  batch.set(
+    doc(db, 'users', currentUserId),
+    { followingCount: increment(-1) },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, 'users', targetUserId),
+    { followersCount: increment(-1) },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, COLLECTIONS.CREATOR_STATS, targetUserId),
+    { followersCount: increment(-1), updatedAt: serverTimestamp() },
+    { merge: true }
+  );
 
-  // Decrementa contadores nas respetivas contas
-  await updateDoc(doc(db, 'users', currentUserId), { followingCount: increment(-1) });
-  await updateDoc(doc(db, 'users', targetUserId), { followersCount: increment(-1) });
+  await batch.commit();
 };

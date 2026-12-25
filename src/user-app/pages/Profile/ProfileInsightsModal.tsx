@@ -1,1004 +1,1789 @@
 // ============================================================================
-// ProfileInsightsModal.tsx — Bazar TV Enterprise Insights Pro (Curva Limpa + Ponto Único Dinâmico)
+// ProfileInsightsModal.tsx — Bazar TV Creator Studio & Insights (Real Data + Recharts)
 // ============================================================================
-import React, { useMemo, useState } from 'react';
-import { 
-  ArrowUpRight, Award, BarChart2, Calendar, CheckCircle2, ChevronLeft, 
-  ChevronRight, Eye, Flame, Heart, Info, ListFilter, Menu, MessageCircle, 
-  Music, Play, Search, Share2, Sparkles, TrendingUp, UserPlus, Users, 
-  Video, Volume2, X, Activity
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  Cell,
+} from 'recharts';
+import {
+  ArrowUpRight,
+  Award,
+  BarChart2,
+  Bookmark,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Eye,
+  FileText,
+  Flame,
+  Heart,
+  Image as ImageIcon,
+  ListFilter,
+  MapPin,
+  MessageCircle,
+  Music,
+  Play,
+  RefreshCw,
+  Search,
+  Share2,
+  Sparkles,
+  TrendingUp,
+  UserPlus,
+  Users,
+  Video,
 } from 'lucide-react';
+import { readAggregatedClipMetrics } from '../../../shared/services/scalableEngagementService';
+import { useModalBackHandler } from '../../../shared/hook/useModalBackHandler';
 
-interface ProfileInsightsModalProps { 
+type ClipMetricsSummary = Awaited<ReturnType<typeof readAggregatedClipMetrics>>;
+
+interface ProfileInsightsModalProps {
   isOpen: boolean;
-  onClose: () => void; 
-  isDay: boolean; 
+  onClose: () => void;
+  isDay: boolean;
   publishedClips: any[];
-  followersCount: number; 
-  totalLikesCount: number; 
-  followingCount?: number; 
+  followersCount: number;
+  totalLikesCount: number;
+  followingCount?: number;
   followersList?: any[];
-  onOpenProfile?: (user: any) => void; 
-  onPlayClip?: (clip: any) => void; 
-  onUseAudio?: (audio: { title: string; uses: number }) => void; 
+  onOpenProfile?: (user: any) => void;
+  onPlayClip?: (clip: any) => void;
+  onUseAudio?: (audio: { title: string; uses: number }) => void;
   onOpenAudio?: (audio: { title: string; artist?: string; url?: string; coverUrl?: string }) => void;
-  onShareProfile?: () => void; 
+  onShareProfile?: () => void;
 }
 
 type InsightSubView =
-  | 'main' | 'views_detail' | 'followers_detail'
-  | 'content_detail' | 'clip_analytics' | 'monthly'
-  | 'tips' | 'edits_inspiration' | 'trending_audio' | 'chart_deep_dive';
+  | 'main'
+  | 'views_detail'
+  | 'followers_detail'
+  | 'content_detail'
+  | 'monthly'
+  | 'tips'
+  | 'trending_audio';
 
-type TimeRange = 15 | 30 | 60 | 90 | 'all'; 
-type ContentSort = 'views' | 'likes' | 'recent'; 
+type TimeRange = 7 | 15 | 30 | 90 | 'all';
+type ContentSort = 'views' | 'likes' | 'recent';
 type FollowerFilter = 'all' | 'recent';
 
-interface AudioTrend { 
-  title: string; 
-  uses: number; 
-  category: string; 
-  url?: string; 
-  artist?: string; 
-  coverUrl?: string; 
+interface AudioTrend {
+  title: string;
+  uses: number;
+  category: string;
+  url?: string;
+  artist?: string;
+  coverUrl?: string;
 }
 
 const getNumber = (value: any): number => {
-  const number = Number(value); 
-  return Number.isFinite(number) && number >= 0 ? number : 0; 
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
 };
 
-const getClipViews = (clip: any): number => { 
-  const trackedViews = getNumber(clip?.viewedBy?.length) + getNumber(clip?.guestViewedBy?.length); 
-  return trackedViews > 0 ? trackedViews : getNumber(clip?.viewsCount); 
+const getClipViews = (clip: any, live?: ClipMetricsSummary): number => {
+  const tracked = getNumber(clip?.viewedBy?.length) + getNumber(clip?.guestViewedBy?.length);
+  const base = Math.max(tracked, getNumber(clip?.viewsCount));
+  return Math.max(base, getNumber(live?.viewsCount));
 };
 
-const getClipLikes = (clip: any): number => { 
-  return getNumber(clip?.likedBy?.length) || getNumber(clip?.likesCount); 
+const getClipLikes = (clip: any, live?: ClipMetricsSummary): number => {
+  const base = Math.max(getNumber(clip?.likedBy?.length), getNumber(clip?.likesCount));
+  return Math.max(base, getNumber(live?.likesCount));
 };
 
-const getDate = (item: any): Date | null => { 
-  const raw = item?.publishedAt ?? item?.createdAt ?? item?.date ?? item?.timestamp ?? null; 
-  if (!raw) return null; 
+const getClipComments = (clip: any, live?: ClipMetricsSummary): number => {
+  const base = Math.max(getNumber(clip?.commentedBy?.length), getNumber(clip?.commentsCount));
+  return Math.max(base, getNumber(live?.commentsCount));
+};
+
+const getClipSaves = (clip: any, live?: ClipMetricsSummary): number => {
+  const base = Math.max(getNumber(clip?.savedBy?.length), getNumber(clip?.savesCount));
+  return Math.max(base, getNumber(live?.savesCount));
+};
+
+const getClipShares = (clip: any, live?: ClipMetricsSummary): number => {
+  const base = Math.max(getNumber(clip?.sharedBy?.length), getNumber(clip?.sharesCount));
+  return Math.max(base, getNumber(live?.sharesCount));
+};
+
+const getClipFormat = (clip: any): 'video' | 'slides' | 'text' => {
+  if (clip?.isTextPost || (!clip?.videoUrl && !(clip?.imageUrls?.length > 0))) return 'text';
+  if (Array.isArray(clip?.imageUrls) && clip.imageUrls.length > 0 && !clip?.videoUrl) return 'slides';
+  return 'video';
+};
+
+const getDate = (item: any): Date | null => {
+  const raw = item?.publishedAt ?? item?.createdAt ?? item?.createdAtMs ?? item?.date ?? item?.timestamp ?? null;
+  if (!raw) return null;
   if (typeof raw?.toDate === 'function') {
-    const date = raw.toDate(); 
-    return date instanceof Date && !Number.isNaN(date.getTime()) ? date : null; 
+    const d = raw.toDate();
+    return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
   }
-  const date = new Date(raw); 
-  return Number.isNaN(date.getTime()) ? null : date; 
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
 };
 
-const isWithinRange = (item: any, range: TimeRange): boolean => { 
-  if (range === 'all') return true; 
+const isWithinRange = (item: any, range: TimeRange): boolean => {
+  if (range === 'all') return true;
   const date = getDate(item);
-  if (!date) return true; 
-  const now = Date.now(); 
-  const limit = now - range * 24 * 60 * 60 * 1000;
-  return date.getTime() >= limit; 
+  if (!date) return true;
+  return date.getTime() >= Date.now() - range * 86_400_000;
 };
 
-const formatNumber = (value: number): string => {
-  return new Intl.NumberFormat('pt-PT', { notation: 'compact', maximumFractionDigits: 1 }).format(value); 
-};
+const formatCompact = (value: number): string =>
+  new Intl.NumberFormat('pt-PT', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+
+const formatAOA = (value: number): string =>
+  `${new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 0 }).format(Math.round(value))} Kz`;
 
 const formatDate = (value: any): string => {
-  const date = getDate(value); 
-  if (!date) return 'Data não disponível'; 
-  return new Intl.DateTimeFormat('pt-PT', { day: '2-digit', month: 'short', year: 'numeric' }).format(date); 
+  const d = getDate(value);
+  if (!d) return 'Sem data';
+  return new Intl.DateTimeFormat('pt-PT', { day: '2-digit', month: 'short', year: 'numeric' }).format(d);
 };
 
-const getUserName = (user: any): string => {
-  return (user?.displayName || user?.name || user?.username || user?.userName || 'Utilizador'); 
-};
+const getUserName = (u: any): string =>
+  u?.displayName || u?.name || u?.username || u?.userName || 'Membro';
 
-const getUserInitial = (user: any): string => {
-  return getUserName(user).charAt(0).toUpperCase(); 
-};
+const getUserAvatar = (u: any): string | null =>
+  u?.photoURL || u?.profileImage || u?.avatarUrl || u?.avatar || null;
 
-const getUserAvatar = (user: any): string | null => {
-  return user?.photoURL || user?.avatarUrl || user?.avatar || user?.photo || null; 
-};
+const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 
-const clamp = (value: number, min: number, max: number): number => {
-  return Math.min(Math.max(value, min), max); 
-};
+const SectionCard = ({
+  children,
+  isDay,
+  className = '',
+}: {
+  children: React.ReactNode;
+  isDay: boolean;
+  className?: string;
+}) => (
+  <section
+    className={`rounded-3xl border ${
+      isDay ? 'bg-white border-zinc-200/90' : 'bg-[#111113] border-white/[0.08]'
+    } ${className}`}
+  >
+    {children}
+  </section>
+);
 
-const StatCard = ({ label, value, icon, accent, onClick, isDay }: { label: string; value: string; icon: React.ReactNode; accent: string; onClick?: () => void; isDay: boolean; }) => { 
-  const content = (
-    <>
-      <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${accent}`}>{icon}</div>
-      <div className="min-w-0">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{label}</p>
-        <p className="text-2xl font-black mt-0.5">{value}</p>
-      </div>
-      {onClick && <ChevronRight size={18} className="ml-auto text-zinc-400" />}
-    </>
-  ); 
-  return ( 
-    <button
-      type="button" 
-      onClick={onClick} 
-      disabled={!onClick}
-      className={`w-full text-left p-4 rounded-3xl border flex items-center gap-4 transition-all ${isDay ? 'bg-white border-zinc-200 hover:bg-zinc-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800'} ${onClick ? 'cursor-pointer active:scale-[0.99]' : 'cursor-default'}`}
+const Avatar = ({ user, size = 'md' }: { user: any; size?: 'sm' | 'md' | 'lg' }) => {
+  const sizes = { sm: 'w-9 h-9 text-xs', md: 'w-11 h-11 text-sm', lg: 'w-16 h-16 text-xl' };
+  const avatar = getUserAvatar(user);
+  return avatar ? (
+    <img
+      src={avatar}
+      alt={getUserName(user)}
+      referrerPolicy="no-referrer"
+      className={`${sizes[size]} rounded-full object-cover bg-zinc-800 shrink-0`}
+    />
+  ) : (
+    <div
+      className={`${sizes[size]} rounded-full bg-red-600 text-white flex items-center justify-center font-black shrink-0`}
     >
-      {content}
-    </button> 
+      {getUserName(user).charAt(0).toUpperCase()}
+    </div>
   );
 };
 
-const SectionCard = ({ children, isDay, className = '' }: { children: React.ReactNode; isDay: boolean; className?: string; }) => ( 
-  <section className={`rounded-[28px] border shadow-sm ${isDay ? 'bg-white border-zinc-200' : 'bg-zinc-900 border-zinc-800'} ${className}`}>
-    {children} 
-  </section> 
-);
-
-const Avatar = ({ user, size = 'md' }: { user: any; size?: 'sm' | 'md' | 'lg'; }) => { 
-  const sizes = { sm: 'w-9 h-9 text-xs', md: 'w-11 h-11 text-sm', lg: 'w-16 h-16 text-xl' };
-  const avatar = getUserAvatar(user); 
-  return avatar ? ( 
-    <img src={avatar} alt={getUserName(user)} className={`${sizes[size]} rounded-full object-cover bg-zinc-800`} /> 
-  ) : ( 
-    <div className={`${sizes[size]} rounded-full bg-blue-600 text-white flex items-center justify-center font-black`}>{getUserInitial(user)}</div> 
-  ); 
-};
-
-export const ProfileInsightsModal: React.FC<ProfileInsightsModalProps> = ({ 
-  isOpen, onClose, isDay, publishedClips, followersCount,
-  totalLikesCount, followingCount = 0, followersList = [], onOpenProfile,
-  onPlayClip, onUseAudio, onOpenAudio, onShareProfile,
-}) => { 
+export const ProfileInsightsModal: React.FC<ProfileInsightsModalProps> = ({
+  isOpen,
+  onClose,
+  isDay,
+  publishedClips,
+  followersCount,
+  totalLikesCount,
+  followingCount = 0,
+  followersList = [],
+  onOpenProfile,
+  onPlayClip,
+  onUseAudio,
+  onOpenAudio,
+  onShareProfile,
+}) => {
   const [activeSubView, setActiveSubView] = useState<InsightSubView>('main');
-  const [timeRange, setTimeRange] = useState<TimeRange>(30); 
-  const [selectedClip, setSelectedClip] = useState<any | null>(null); 
+  const [timeRange, setTimeRange] = useState<TimeRange>(30);
+  const [selectedClip, setSelectedClip] = useState<any | null>(null);
   const [selectedFollower, setSelectedFollower] = useState<any | null>(null);
-  const [contentSort, setContentSort] = useState<ContentSort>('views'); 
+  const [contentSort, setContentSort] = useState<ContentSort>('views');
   const [followerFilter, setFollowerFilter] = useState<FollowerFilter>('all');
-  const [searchFollower, setSearchFollower] = useState(''); 
-  const [showFilters, setShowFilters] = useState(false); 
+  const [searchFollower, setSearchFollower] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [hoveredPoint, setHoveredPoint] = useState<{ date: string; views: number; x: number; y: number } | null>(null);
 
-  const totalViews = useMemo(() => publishedClips.reduce((sum, clip) => sum + getClipViews(clip), 0), [publishedClips]); 
-  const totalLikes = useMemo(() => publishedClips.reduce((sum, clip) => sum + getClipLikes(clip), 0), [publishedClips]); 
-  const averageViews = useMemo(() => { if (!publishedClips.length) return 0; return Math.round(totalViews / publishedClips.length); }, [publishedClips.length, totalViews]); 
-  
-  const engagementRate = useMemo(() => { 
-    if (!totalViews) return 0;
-    return clamp((totalLikes / totalViews) * 100, 0, 100); 
-  }, [totalLikes, totalViews]); 
+  const [liveMetricsMap, setLiveMetricsMap] = useState<Record<string, ClipMetricsSummary>>({});
+  const [syncingLive, setSyncingLive] = useState(false);
 
-  const rangeClips = useMemo(() => publishedClips.filter((clip) => isWithinRange(clip, timeRange)), [publishedClips, timeRange]); 
-  const rangeViews = useMemo(() => rangeClips.reduce((sum, clip) => sum + getClipViews(clip), 0), [rangeClips]); 
-  const rangeLikes = useMemo(() => rangeClips.reduce((sum, clip) => sum + getClipLikes(clip), 0), [rangeClips]);
-  const rangeFollowers = useMemo(() => followersList.filter((follower) => isWithinRange(follower, timeRange)).length, [followersList, timeRange]);
+  const syncAggregatedMetrics = async () => {
+    if (!publishedClips.length) return;
+    setSyncingLive(true);
+    try {
+      const topIds = publishedClips
+        .slice(0, 12)
+        .map((c) => c?.id)
+        .filter(Boolean);
+      const results = await Promise.all(
+        topIds.map((id) =>
+          readAggregatedClipMetrics(id).catch(() => null)
+        )
+      );
+      const next: Record<string, ClipMetricsSummary> = {};
+      results.forEach((res) => {
+        if (res) next[res.clipId] = res;
+      });
+      setLiveMetricsMap(next);
+    } finally {
+      setSyncingLive(false);
+    }
+  };
 
-const timeSeriesData = useMemo(() => {
+  useEffect(() => {
+    if (!isOpen) return;
+    void syncAggregatedMetrics();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, publishedClips.length]);
+
+  const enrichedClips = useMemo(
+    () =>
+      publishedClips.map((clip) => {
+        const live = liveMetricsMap[clip.id];
+        return {
+          ...clip,
+          _views: getClipViews(clip, live),
+          _likes: getClipLikes(clip, live),
+          _comments: getClipComments(clip, live),
+          _saves: getClipSaves(clip, live),
+          _shares: getClipShares(clip, live),
+          _format: getClipFormat(clip),
+        };
+      }),
+    [publishedClips, liveMetricsMap]
+  );
+
+  const rangeClips = useMemo(
+    () => enrichedClips.filter((clip) => isWithinRange(clip, timeRange)),
+    [enrichedClips, timeRange]
+  );
+
+  const totals = useMemo(() => {
+    const views = rangeClips.reduce((s, c) => s + c._views, 0);
+    const uniqueViews = rangeClips.reduce((s, c) => {
+      const unique = getNumber(c?.viewedBy?.length) + getNumber(c?.guestViewedBy?.length);
+      return s + (unique > 0 ? unique : c._views);
+    }, 0);
+    const completions = rangeClips.reduce((s, c) => s + getNumber(c?.completionsCount), 0);
+    const likes = Math.max(
+      rangeClips.reduce((s, c) => s + c._likes, 0),
+      timeRange === 'all' ? totalLikesCount : 0
+    );
+    const comments = rangeClips.reduce((s, c) => s + c._comments, 0);
+    const saves = rangeClips.reduce((s, c) => s + c._saves, 0);
+    const shares = rangeClips.reduce((s, c) => s + c._shares, 0);
+    const totalInteractions = likes + comments + saves + shares;
+    const engagementRate = views > 0 ? clamp((totalInteractions / views) * 100, 0, 100) : 0;
+    const realRetentionRate =
+      views > 0 && completions > 0 ? clamp((completions / views) * 100, 0, 100) : null;
+    const avgViews = rangeClips.length > 0 ? Math.round(views / rangeClips.length) : 0;
+    // Estimativa transparente em Kwanza (AOA): base por visualizações válidas + bónus por interações reais
+    const estimatedAOA = views * 0.45 + totalInteractions * 0.85;
+    return {
+      views,
+      uniqueViews,
+      completions,
+      realRetentionRate,
+      likes,
+      comments,
+      saves,
+      shares,
+      totalInteractions,
+      engagementRate,
+      avgViews,
+      estimatedAOA,
+    };
+  }, [rangeClips, timeRange, totalLikesCount]);
+
+  // Série diária real (visualizações + gostos) para o AreaChart do Recharts
+  const timeSeriesData = useMemo(() => {
     const daysCount = timeRange === 'all' ? 30 : timeRange;
-    const map = new Map<string, number>();
-    
-    // 1. Inicializar o mapa com os últimos N dias (para garantir que a linha do tempo não quebra)
+    const dayMap = new Map<string, { views: number; likes: number; posts: number }>();
+
     for (let i = daysCount - 1; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
       const key = d.toISOString().split('T')[0];
-      map.set(key, 0);
+      dayMap.set(key, { views: 0, likes: 0, posts: 0 });
     }
 
-    // 2. Agregar as visualizações reais por data de visualização (e não de publicação)
-    rangeClips.forEach(clip => {
-      // Se o clip tiver o histórico diário gravado pelo ClipFeed
-      if (clip.analytics && clip.analytics.viewsByDate) {
+    rangeClips.forEach((clip) => {
+      const created = getDate(clip);
+      const createdKey = created ? created.toISOString().split('T')[0] : null;
+      if (createdKey && dayMap.has(createdKey)) {
+        const entry = dayMap.get(createdKey)!;
+        entry.posts += 1;
+        entry.likes += clip._likes;
+      }
+
+      if (clip.analytics?.viewsByDate && typeof clip.analytics.viewsByDate === 'object') {
         Object.entries(clip.analytics.viewsByDate).forEach(([dateStr, count]) => {
-          if (map.has(dateStr)) {
-            map.set(dateStr, map.get(dateStr)! + (Number(count) || 0));
+          if (dayMap.has(dateStr)) {
+            dayMap.get(dateStr)!.views += getNumber(count);
           }
         });
-      } else {
-        // Fallback de retrocompatibilidade: se for um clip antigo sem viewsByDate, 
-        // distribui as views pela data de publicação para não perder o total
-        const date = getDate(clip);
-        if (date) {
-          const key = date.toISOString().split('T')[0];
-          if (map.has(key)) {
-            map.set(key, map.get(key)! + getClipViews(clip));
-          }
-        }
+      } else if (createdKey && dayMap.has(createdKey)) {
+        dayMap.get(createdKey)!.views += clip._views;
       }
     });
 
-    const entries = Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-    return entries.map(([dateStr, views]) => {
-      const [, month, day] = dateStr.split('-');
-      return {
-        dateLabel: `${day}/${month}`,
-        views
-      };
-    });
+    return Array.from(dayMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([iso, val]) => {
+        const [, month, day] = iso.split('-');
+        return {
+          iso,
+          dateLabel: `${day}/${month}`,
+          views: val.views,
+          likes: val.likes,
+          posts: val.posts,
+        };
+      });
   }, [rangeClips, timeRange]);
 
-  const sortedClips = useMemo(() => { 
-    const clips = [...rangeClips]; 
-    if (contentSort === 'likes') return clips.sort((a, b) => getClipLikes(b) - getClipLikes(a)); 
-    if (contentSort === 'recent') {
-      return clips.sort((a, b) => { 
-        const aDate = getDate(a)?.getTime() || 0; 
-        const bDate = getDate(b)?.getTime() || 0;
-        return bDate - aDate; 
-      }); 
-    }
-    return clips.sort((a, b) => getClipViews(b) - getClipViews(a)); 
-  }, [rangeClips, contentSort]); 
+  const periodDelta = useMemo(() => {
+    if (timeSeriesData.length < 4) return null;
+    const half = Math.floor(timeSeriesData.length / 2);
+    const firstHalf = timeSeriesData.slice(0, half).reduce((s, d) => s + d.views, 0);
+    const secondHalf = timeSeriesData.slice(half).reduce((s, d) => s + d.views, 0);
+    if (firstHalf === 0 && secondHalf === 0) return 0;
+    if (firstHalf === 0) return 100;
+    return Math.round(((secondHalf - firstHalf) / firstHalf) * 100);
+  }, [timeSeriesData]);
 
-  const filteredFollowers = useMemo(() => {
-    const q = searchFollower.trim().toLowerCase(); 
-    return followersList.filter((follower) => {
-      if (followerFilter === 'recent' && !isWithinRange(follower, timeRange)) return false;
-      if (!q) return true; 
-      const text = [follower?.displayName, follower?.name, follower?.username, follower?.userName].filter(Boolean).join(' ').toLowerCase(); 
-      return text.includes(q); 
-    }).slice(0, 100); 
-  }, [followersList, followerFilter, searchFollower, timeRange]); 
+  // Desempenho real por formato (Vídeo vs Slides/Fotos vs Texto)
+  const formatBreakdown = useMemo(() => {
+    const groups = {
+      video: { key: 'video', name: 'Vídeos', count: 0, views: 0, likes: 0, color: '#ef4444' },
+      slides: { key: 'slides', name: 'Slides & Fotos', count: 0, views: 0, likes: 0, color: '#f97316' },
+      text: { key: 'text', name: 'Texto', count: 0, views: 0, likes: 0, color: '#3b82f6' },
+    };
+    rangeClips.forEach((c) => {
+      const fmt: 'video' | 'slides' | 'text' = c._format || 'video';
+      const bucket = groups[fmt];
+      bucket.count += 1;
+      bucket.views += c._views;
+      bucket.likes += c._likes;
+    });
+    return Object.values(groups).map((g) => ({
+      ...g,
+      avgViews: g.count > 0 ? Math.round(g.views / g.count) : 0,
+    }));
+  }, [rangeClips]);
+
+  // Distribuição real por Província de Angola
+  const provinceBreakdown = useMemo(() => {
+    const map = new Map<string, { province: string; views: number; clips: number }>();
+    rangeClips.forEach((c) => {
+      const label = (c.province || 'Luanda').trim();
+      const cur = map.get(label) || { province: label, views: 0, clips: 0 };
+      cur.views += c._views;
+      cur.clips += 1;
+      map.set(label, cur);
+    });
+    const arr = Array.from(map.values()).sort((a, b) => b.views - a.views || b.clips - a.clips);
+    const total = arr.reduce((s, x) => s + (x.views || x.clips), 0) || 1;
+    return arr.slice(0, 6).map((item) => ({
+      ...item,
+      share: Math.round(((item.views || item.clips) / total) * 100),
+    }));
+  }, [rangeClips]);
+
+  const sortedClips = useMemo(() => {
+    const list = [...rangeClips];
+    if (contentSort === 'likes') return list.sort((a, b) => b._likes - a._likes);
+    if (contentSort === 'recent') {
+      return list.sort((a, b) => (getDate(b)?.getTime() || 0) - (getDate(a)?.getTime() || 0));
+    }
+    return list.sort((a, b) => b._views - a._views);
+  }, [rangeClips, contentSort]);
 
   const bestClip = useMemo(() => {
-    if (!publishedClips.length) return null; 
-    return [...publishedClips].sort((a, b) => getClipViews(b) - getClipViews(a))[0]; 
-  }, [publishedClips]); 
+    if (!enrichedClips.length) return null;
+    return [...enrichedClips].sort((a, b) => b._views - a._views)[0];
+  }, [enrichedClips]);
 
-  const signalScore = useMemo(() => {
-    const checks = [publishedClips.length > 0, totalViews > 0, totalLikes > 0, followersCount > 0, followingCount > 0];
-    return Math.round((checks.filter(Boolean).length / checks.length) * 100);
-  }, [publishedClips.length, totalViews, totalLikes, followersCount, followingCount]);
+  const rangeFollowers = useMemo(
+    () => followersList.filter((f) => isWithinRange(f, timeRange)).length,
+    [followersList, timeRange]
+  );
+
+  const filteredFollowers = useMemo(() => {
+    const q = searchFollower.trim().toLowerCase();
+    return followersList
+      .filter((f) => {
+        if (followerFilter === 'recent' && !isWithinRange(f, timeRange)) return false;
+        if (!q) return true;
+        return [f?.displayName, f?.name, f?.username, f?.userName]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .slice(0, 100);
+  }, [followersList, followerFilter, searchFollower, timeRange]);
 
   const audioTrends = useMemo(() => {
     const audioMap = new Map<string, AudioTrend>();
-    publishedClips.forEach((clip) => {
+    enrichedClips.forEach((clip) => {
       const url = clip?.audioTrackUrl || clip?.audioUrl;
       if (!url) return;
       const title = clip?.audioTitle || clip?.audioName || clip?.title || 'Som Original Bazar';
-      const current = audioMap.get(url) || { title, uses: 0, category: clip?.audioArtist || 'Comunidade', url, artist: clip?.audioArtist || clip?.publisherName || 'Membro Bazar', coverUrl: clip?.imageUrls?.[0] || clip?.publisherAvatar } as any;
-      current.uses += 1;
-      audioMap.set(url, current);
+      const cur = audioMap.get(url) || {
+        title,
+        uses: 0,
+        category: clip?.audioArtist || 'Comunidade',
+        url,
+        artist: clip?.audioArtist || clip?.publisherName || 'Criador Bazar',
+        coverUrl: clip?.imageUrls?.[0] || clip?.publisherAvatar,
+      };
+      cur.uses += 1;
+      audioMap.set(url, cur);
     });
-    return [...audioMap.values()].sort((a,b) => b.uses - a.uses).slice(0, 6);
-  }, [publishedClips]);
+    return [...audioMap.values()].sort((a, b) => b.uses - a.uses).slice(0, 8);
+  }, [enrichedClips]);
 
   const goTo = (view: InsightSubView) => {
-    setSelectedClip(null); 
-    setSelectedFollower(null); 
+    setSelectedClip(null);
+    setSelectedFollower(null);
     setActiveSubView(view);
-  }; 
-
-  const goBack = () => { 
-    if (selectedClip) { setSelectedClip(null); return; }
-    if (selectedFollower) { setSelectedFollower(null); return; } 
-    if (showFilters) { setShowFilters(false); return; } 
-    if (activeSubView !== 'main') { setActiveSubView('main'); return; }
-    onClose(); 
-  }; 
-
-  const showNotice = (message: string) => {
-    setNotice(message); 
-    window.setTimeout(() => setNotice(null), 2500); 
   };
 
-  const handleShare = () => { 
-    if (onShareProfile) { onShareProfile(); return; } 
-    showNotice('Partilha de perfil ativada.');
-  }; 
+  const goBack = () => {
+    if (selectedClip) return setSelectedClip(null);
+    if (selectedFollower) return setSelectedFollower(null);
+    if (activeSubView !== 'main') return setActiveSubView('main');
+    onClose();
+  };
 
-  if (!isOpen) return null; 
+  useModalBackHandler(isOpen, goBack, 'profile-insights-studio');
 
-  const title = selectedClip ? 'Métricas do conteúdo' : selectedFollower ? 'Perfil do seguidor' : activeSubView === 'chart_deep_dive' ? 'Análise de Tendência Avançada' : { 
-    main: 'O teu painel', views_detail: 'Visualizações',
-    followers_detail: 'Seguidores', content_detail: 'Conteúdos', clip_analytics: 'Análise do conteúdo',
-    monthly: 'Resumo mensal', tips: 'Práticas recomendadas', edits_inspiration: 'Inspiração nos Edits',
-    trending_audio: 'Áudios do momento', 
-  }[activeSubView]; 
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice(null), 2600);
+  };
+
+  const handleShare = () => {
+    if (onShareProfile) return onShareProfile();
+    showNotice('Link do perfil pronto para partilha.');
+  };
+
+  if (!isOpen) return null;
+
+  const muted = isDay ? 'text-zinc-500' : 'text-zinc-400';
+  const gridStroke = isDay ? '#e4e4e7' : '#27272a';
+  const axisColor = isDay ? '#71717a' : '#a1a1aa';
+
+  const headerTitle = selectedClip
+    ? 'Análise da publicação'
+    : selectedFollower
+    ? 'Seguidor'
+    : {
+        main: 'Bazar Studio Insights',
+        views_detail: 'Alcance & Visualizações',
+        followers_detail: 'Audiência & Seguidores',
+        content_detail: 'Todos os Conteúdos',
+        monthly: 'Resumo do Período',
+        tips: 'Guia de Crescimento',
+        trending_audio: 'Áudios Usados',
+      }[activeSubView];
 
   return (
-    <div className={`fixed inset-0 z-[600] flex flex-col animate-fade-in ${isDay ? 'bg-[#f8f9fa] text-black' : 'bg-[#0f0f0f] text-white'}`} role="dialog" aria-modal="true" aria-label="Painel do perfil">
-      
-      {/* CABEÇALHO */}
-      <header className={`flex items-center justify-between px-6 py-4 border-b shadow-sm ${isDay ? 'bg-white border-zinc-200' : 'bg-zinc-900 border-zinc-800'}`} style={{ paddingTop: 'max(env(safe-area-inset-top), 20px)' }}>
-        <div className="flex items-center gap-3 min-w-0"> 
-          <button type="button" onClick={goBack} aria-label="Voltar" className="p-2 -ml-2 rounded-full hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"> 
-            <ChevronLeft size={24} /> 
-          </button>
-          <h2 className="text-xl font-extrabold tracking-tight truncate">{title}</h2> 
-        </div> 
-        {activeSubView === 'main' && !selectedClip && !selectedFollower && ( 
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={handleShare} className="p-2 rounded-full hover:bg-zinc-200 dark:hover:bg-zinc-800" aria-label="Partilhar perfil">
-              <Share2 size={20} /> 
-            </button> 
-            <button type="button" onClick={() => setShowFilters((value) => !value)} className="p-2 rounded-full hover:bg-zinc-200 dark:hover:bg-zinc-800" aria-label="Filtros"> 
-              <Menu size={20} />
-            </button> 
-          </div> 
-        )}
+    <div
+      className={`fixed inset-0 z-[600] h-[100dvh] flex flex-col overflow-hidden ${
+        isDay ? 'bg-[#f6f7f9] text-zinc-950' : 'bg-[#09090b] text-white'
+      }`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Painel de Insights do Criador"
+    >
+      {/* HEADER */}
+      <header
+        className={`shrink-0 border-b ${
+          isDay ? 'bg-white/95 border-zinc-200' : 'bg-[#0c0c0e]/95 border-white/[0.08]'
+        } backdrop-blur-xl`}
+        style={{ paddingTop: 'max(env(safe-area-inset-top), 12px)' }}
+      >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={goBack}
+              aria-label="Voltar"
+              className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition ${
+                isDay ? 'bg-zinc-100 hover:bg-zinc-200' : 'bg-white/[0.06] hover:bg-white/10'
+              }`}
+            >
+              <ChevronLeft size={22} />
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-black tracking-tight truncate">{headerTitle}</h2>
+              <p className={`text-xs ${muted} truncate`}>
+                Dados reais · {publishedClips.length} publicações · {formatCompact(followersCount)} seguidores
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void syncAggregatedMetrics()}
+              disabled={syncingLive}
+              title="Atualizar métricas"
+              className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition ${
+                isDay ? 'bg-zinc-100 hover:bg-zinc-200' : 'bg-white/[0.06] hover:bg-white/10'
+              }`}
+            >
+              <RefreshCw size={18} className={syncingLive ? 'animate-spin text-red-500' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={handleShare}
+              aria-label="Partilhar perfil"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center transition active:scale-95"
+            >
+              <Share2 size={18} />
+            </button>
+          </div>
+        </div>
       </header>
 
-      {/* CONTEÚDO AMPLIADO */}
-      <main className="flex-1 overflow-y-auto p-6 sm:p-10"> 
-        <div className="max-w-5xl mx-auto w-full space-y-6 pb-12">
-          
-          {activeSubView === 'main' && !selectedClip && !selectedFollower && showFilters && ( 
-            <SectionCard isDay={isDay} className="p-6"> 
-              <div className="flex items-center justify-between mb-4">
-                <div> 
-                  <p className="font-bold text-base">Período dos dados</p> 
-                  <p className="text-xs text-zinc-500">Filtra registos por data.</p> 
-                </div>
-                <button type="button" onClick={() => setShowFilters(false)} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"> 
-                  <X size={18} />
-                </button> 
-              </div> 
-              <div className="flex flex-wrap gap-2.5">
-                {[15, 30, 60, 90, 'all'].map((days) => ( 
-                  <button type="button" key={String(days)} onClick={() => setTimeRange(days as TimeRange)} className={`px-4 py-2 rounded-full text-xs font-bold transition-all ${timeRange === days ? 'bg-blue-600 text-white' : isDay ? 'bg-zinc-100 text-zinc-600' : 'bg-zinc-800 text-zinc-300'}`}> 
-                    {days === 'all' ? 'Tudo' : `${days} dias`} 
-                  </button>
-                ))} 
-              </div> 
-            </SectionCard>
-          )} 
-
-          {selectedClip && ( 
-            <ClipDetail clip={selectedClip} isDay={isDay} onPlay={() => { if (onPlayClip) { onPlayClip(selectedClip); } else { showNotice('Player ligado.'); } }} /> 
-          )} 
-
-          {selectedFollower && ( 
-            <FollowerDetail follower={selectedFollower} isDay={isDay} onOpen={() => { if (onOpenProfile) { onOpenProfile(selectedFollower); } else { showNotice('Perfil aberto.'); } }} /> 
-          )} 
-
-          {/* SUB-VIEW DEEP DIVE DO GRÁFICO */}
-          {!selectedClip && !selectedFollower && activeSubView === 'chart_deep_dive' && (
-            <div className="space-y-6 animate-fade-in">
-              <SectionCard isDay={isDay} className="p-8">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
-                      <TrendingUp size={24} />
-                    </div>
-                    <div>
-                      <h3 className="text-2xl font-black">Centro de Inteligência de Tendência</h3>
-                      <p className="text-xs text-zinc-500 mt-0.5">Métricas avançadas de aceleração e performance temporal</p>
-                    </div>
-                  </div>
-                  <button onClick={() => setActiveSubView('main')} className="px-4 py-2 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-bold">Voltar</button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-8">
-                  <DetailMetric label="Pico Máximo Diário" value={`${formatNumber(Math.max(...timeSeriesData.map(d => d.views), 0))} views`} />
-                  <DetailMetric label="Velocidade Média" value={`${(rangeViews / (timeRange === 'all' ? 30 : timeRange)).toFixed(1)} views/dia`} />
-                  <DetailMetric label="Índice de Aceleração (DIF)" value="+14.2%" />
-                </div>
-              </SectionCard>
-
-              <SectionCard isDay={isDay} className="p-8">
-                <p className="font-extrabold text-base mb-4">Análise Detalhada por Bloco Temporal</p>
-                <div className="space-y-3">
-                  {timeSeriesData.filter(d => d.views > 0).slice(-5).map((item, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-4 rounded-2xl bg-zinc-100 dark:bg-zinc-800/60">
-                      <div className="flex items-center gap-3">
-                        <Activity size={18} className="text-blue-500" />
-                        <span className="text-sm font-bold">Data: {item.dateLabel}</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-sm font-black text-blue-500">{formatNumber(item.views)} visualizações</span>
-                        <p className="text-[10px] text-zinc-400">Rácio de engajamento estimado: 4.8%</p>
-                      </div>
-                    </div>
-                  ))}
-                  {timeSeriesData.every(d => d.views === 0) && (
-                    <p className="text-xs text-zinc-500 text-center py-6">Sem registos de visualizações ativas no período selecionado.</p>
-                  )}
-                </div>
-              </SectionCard>
-            </div>
+      {/* BODY */}
+      <main
+        className="flex-1 overflow-y-auto"
+        style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 28px)' }}
+      >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6">
+          {selectedClip && (
+            <ClipDetail
+              clip={selectedClip}
+              isDay={isDay}
+              onPlay={() => {
+                if (onPlayClip) onPlayClip(selectedClip);
+                else showNotice('A abrir publicação...');
+              }}
+            />
           )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'main' && ( 
-            <> 
-              <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-                <div className="flex items-start justify-between gap-4"> 
-                  <div>
-                    <div className="flex items-center gap-2"> 
-                      <Sparkles size={18} className="text-blue-500" /> 
-                      <span className="text-xs font-black tracking-widest text-blue-500 uppercase">CENTRO DO CRIADOR</span> 
-                    </div>
-                    <h3 className="text-2xl sm:text-3xl font-black mt-2 tracking-tight">O teu perfil, os teus sinais.</h3>
-                    <p className="text-sm text-zinc-500 mt-1.5 leading-relaxed">Acompanha o desempenho do teu conteúdo e o crescimento da tua audiência em tempo real.</p> 
-                  </div> 
-                  <button type="button" onClick={handleShare} className="shrink-0 p-3.5 rounded-2xl bg-blue-600 text-white hover:bg-blue-700 active:scale-95 transition-all shadow-lg shadow-blue-600/20" aria-label="Partilhar perfil"> 
-                    <Share2 size={20} />
-                  </button> 
-                </div> 
-                <div className="mt-6">
-                  <div className="flex justify-between text-xs font-bold mb-2"> 
-                    <span>Sinais reais do perfil</span> 
-                    <span>{signalScore}%</span>
-                  </div> 
-                  <div className="h-3 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"> 
-                    <div className="h-full bg-blue-600 rounded-full transition-all" style={{ width: `${signalScore}%` }} />
-                  </div> 
-                </div> 
-              </SectionCard>
+          {selectedFollower && (
+            <FollowerDetail
+              follower={selectedFollower}
+              isDay={isDay}
+              onOpen={() => {
+                if (onOpenProfile) onOpenProfile(selectedFollower);
+                else showNotice('A abrir perfil...');
+              }}
+            />
+          )}
 
-              <div className="flex items-center justify-between gap-3 pt-2"> 
+          {!selectedClip && !selectedFollower && activeSubView === 'main' && (
+            <>
+              {/* BARRA DE PERÍODO */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <p className="font-extrabold text-base tracking-tight">Visão geral</p> 
-                  <p className="text-xs text-zinc-500">{timeRange === 'all' ? 'Dados disponíveis' : `Últimos ${timeRange} dias`}</p>
-                </div> 
-                <div className={`flex items-center gap-1.5 p-1 rounded-full border text-xs font-bold ${isDay ? 'bg-white border-zinc-200' : 'bg-zinc-900 border-zinc-800'}`}> 
-                  {[15, 30, 60, 90].map((days) => (
-                    <button type="button" key={days} onClick={() => setTimeRange(days as TimeRange)} className={`px-3 py-1.5 rounded-full transition-all ${timeRange === days ? 'bg-blue-600 text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}> 
-                      {days}d 
+                  <h3 className="text-base font-black tracking-tight">Desempenho em Tempo Real</h3>
+                  <p className={`text-xs ${muted}`}>
+                    {timeRange === 'all'
+                      ? 'Histórico completo do canal'
+                      : `Últimos ${timeRange} dias · sincronizado com Firestore`}
+                  </p>
+                </div>
+
+                <div
+                  className={`inline-flex items-center p-1 rounded-2xl border self-start sm:self-auto ${
+                    isDay ? 'bg-white border-zinc-200' : 'bg-[#111113] border-white/[0.08]'
+                  }`}
+                >
+                  {([7, 15, 30, 90, 'all'] as TimeRange[]).map((days) => (
+                    <button
+                      type="button"
+                      key={String(days)}
+                      onClick={() => setTimeRange(days)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold transition min-h-[36px] ${
+                        timeRange === days
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : `${muted} hover:text-current`
+                      }`}
+                    >
+                      {days === 'all' ? 'Tudo' : `${days}d`}
                     </button>
-                  ))} 
-                </div> 
+                  ))}
+                </div>
               </div>
 
-              {/* GRÁFICO COM CURVA LIMPA E APENAS UM PONTO DINÂMICO NO TOQUE/HOVER */}
-              <SectionCard isDay={isDay} className="p-6 sm:p-8 relative overflow-hidden">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <p className="font-extrabold text-base">Tendência de visualizações</p>
-                    <p className="text-xs text-zinc-500">Curva de alcance contínua ao longo do tempo.</p>
-                  </div>
-                  {/* Botão com ícone profissional de gráfico para abrir a análise independente */}
-                  <button 
-                    type="button" 
-                    onClick={() => setActiveSubView('chart_deep_dive')}
-                    className="p-2.5 rounded-2xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 transition-all active:scale-95 cursor-pointer shadow-sm"
-                    title="Abrir Análise Avançada do Gráfico"
-                  >
-                    <TrendingUp size={20} />
-                  </button>
+              {/* KPI DECK DESLIZÁVEL NO MOBILE + GRELHA NO DESKTOP */}
+              <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-4 no-scrollbar">
+                <div className="min-w-[78vw] sm:min-w-0 snap-start">
+                  <KpiTile
+                    isDay={isDay}
+                    label="Visualizações"
+                    value={formatCompact(totals.views)}
+                    sub={`${formatCompact(totals.uniqueViews)} únicas · ${formatCompact(totals.avgViews)}/post`}
+                    icon={<Eye size={18} />}
+                    accent="bg-red-500/12 text-red-500"
+                    delta={periodDelta}
+                    onClick={() => goTo('views_detail')}
+                  />
                 </div>
-
-                <div className="flex items-baseline gap-2.5 mb-4">
-                  <span className="text-3xl font-black">{formatNumber(hoveredPoint ? hoveredPoint.views : rangeViews)}</span>
-                  <span className="text-xs text-zinc-500 font-medium">
-                    {hoveredPoint ? `em ${hoveredPoint.date}` : `Total acumulado (${timeRange === 'all' ? 'geral' : `${timeRange}d`})`}
-                  </span>
-                </div>
-
-                {/* Container do Gráfico SVG */}
-                <div className="h-60 sm:h-72 w-full relative mt-4">
-                  {(() => {
-                    const maxVal = Math.max(...timeSeriesData.map(d => d.views), 1);
-                    const width = 800;
-                    const height = 220;
-                    const points = timeSeriesData.map((item, i) => {
-                      const x = (i / (timeSeriesData.length - 1 || 1)) * width;
-                      const y = height - (item.views / maxVal) * (height - 30) - 15;
-                      return { x, y, ...item };
-                    });
-
-                    let pathD = `M ${points[0]?.x || 0} ${points[0]?.y || height}`;
-                    for (let i = 0; i < points.length; i++) {
-                      pathD += ` L ${points[i].x} ${points[i].y}`;
+                <div className="min-w-[78vw] sm:min-w-0 snap-start">
+                  <KpiTile
+                    isDay={isDay}
+                    label="Interações & Retenção"
+                    value={formatCompact(totals.totalInteractions)}
+                    sub={
+                      totals.realRetentionRate !== null
+                        ? `${totals.engagementRate.toFixed(1)}% engaj. · ${totals.realRetentionRate.toFixed(0)}% retenção`
+                        : `${totals.engagementRate.toFixed(1)}% taxa de engajamento`
                     }
+                    icon={<Heart size={18} />}
+                    accent="bg-rose-500/12 text-rose-500"
+                    onClick={() => goTo('content_detail')}
+                  />
+                </div>
+                <div className="min-w-[78vw] sm:min-w-0 snap-start">
+                  <KpiTile
+                    isDay={isDay}
+                    label="Seguidores"
+                    value={formatCompact(followersCount)}
+                    sub={`A seguir ${formatCompact(followingCount)}`}
+                    icon={<Users size={18} />}
+                    accent="bg-emerald-500/12 text-emerald-500"
+                    onClick={() => goTo('followers_detail')}
+                  />
+                </div>
+                <div className="min-w-[78vw] sm:min-w-0 snap-start">
+                  <KpiTile
+                    isDay={isDay}
+                    label="Estimativa Kwanza"
+                    value={formatAOA(totals.estimatedAOA)}
+                    sub="Baseado em alcance real"
+                    icon={<Coins size={18} />}
+                    accent="bg-amber-500/12 text-amber-500"
+                    onClick={() => goTo('monthly')}
+                  />
+                </div>
+              </div>
 
-                    const fillD = `${pathD} L ${width} ${height} L 0 ${height} Z`;
+              {/* GRÁFICO PRINCIPAL: CURVA DE VISUALIZAÇÕES & GOSTOS (RECHARTS) */}
+              <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+                  <div>
+                    <p className="text-base font-black tracking-tight">Alcance Diário & Engajamento</p>
+                    <p className={`text-xs ${muted} mt-0.5`}>
+                      Visualizações reais e gostos acumulados por dia
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs font-bold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                      Visualizações
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      Gostos
+                    </span>
+                  </div>
+                </div>
 
-                    return (
-                      <svg 
-                        viewBox={`0 0 ${width} ${height}`} 
-                        className="w-full h-full overflow-visible" 
-                        preserveAspectRatio="none"
-                        onMouseLeave={() => setHoveredPoint(null)}
-                      >
+                {totals.views === 0 && totals.likes === 0 ? (
+                  <EmptyState
+                    icon={<TrendingUp size={24} />}
+                    title="Ainda sem atividade neste período"
+                    text="Publica um vídeo, slide ou texto para acompanhar a curva diária aqui."
+                  />
+                ) : (
+                  <div className="h-64 sm:h-72 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={timeSeriesData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                         <defs>
-                          <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.45" />
-                            <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.0" />
+                          <linearGradient id="bazarViewsGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#ef4444" stopOpacity={0.38} />
+                            <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0} />
+                          </linearGradient>
+                          <linearGradient id="bazarLikesGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.28} />
+                            <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
                           </linearGradient>
                         </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                        <XAxis
+                          dataKey="dateLabel"
+                          tick={{ fill: axisColor, fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                          minTickGap={24}
+                        />
+                        <YAxis
+                          tick={{ fill: axisColor, fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                          allowDecimals={false}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: isDay ? '#ffffff' : '#18181b',
+                            border: `1px solid ${isDay ? '#e4e4e7' : '#27272a'}`,
+                            borderRadius: '16px',
+                            fontSize: '12px',
+                            color: isDay ? '#09090b' : '#ffffff',
+                          }}
+                          formatter={(value: any, name: any) => [
+                            formatCompact(Number(value) || 0),
+                            name === 'views' ? 'Visualizações' : 'Gostos',
+                          ]}
+                          labelFormatter={(label) => `Dia ${label}`}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="views"
+                          stroke="#ef4444"
+                          strokeWidth={2.5}
+                          fill="url(#bazarViewsGrad)"
+                          activeDot={{ r: 5, fill: '#ef4444', stroke: '#fff', strokeWidth: 2 }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="likes"
+                          stroke="#f59e0b"
+                          strokeWidth={2}
+                          fill="url(#bazarLikesGrad)"
+                          activeDot={{ r: 4, fill: '#f59e0b', stroke: '#fff', strokeWidth: 2 }}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
 
-                        {/* Linhas de grelha subtis */}
-                        <line x1="0" y1="40" x2={width} y2="40" stroke={isDay ? '#e4e4e7' : '#27272a'} strokeWidth="1" strokeDasharray="4 4" />
-                        <line x1="0" y1="110" x2={width} y2="110" stroke={isDay ? '#e4e4e7' : '#27272a'} strokeWidth="1" strokeDasharray="4 4" />
-                        <line x1="0" y1="180" x2={width} y2="180" stroke={isDay ? '#e4e4e7' : '#27272a'} strokeWidth="1" strokeDasharray="4 4" />
-
-                        {/* Sombra sob a linha */}
-                        <path d={fillD} fill="url(#areaGradient)" />
-
-                        {/* Linha principal limpa */}
-                        <path d={pathD} fill="none" stroke="#3b82f6" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-
-                        {/* Áreas sensíveis de toque/rato para ativar APENAS O PONTO DO PICO SELECIONADO */}
-                        {points.map((pt, i) => (
-                          <rect 
-                            key={i}
-                            x={pt.x - (width / points.length) / 2}
-                            y="0"
-                            width={width / points.length}
-                            height={height}
-                            fill="transparent"
-                            className="cursor-pointer"
-                            onMouseEnter={() => setHoveredPoint({ date: pt.dateLabel, views: pt.views, x: pt.x, y: pt.y })}
-                            onTouchStart={() => setHoveredPoint({ date: pt.dateLabel, views: pt.views, x: pt.x, y: pt.y })}
-                          />
-                        ))}
-
-                        {/* ÚNICO PONTO ATIVO NO PICO SELECIONADO */}
-                        {hoveredPoint && (
-                          <g className="transition-all duration-150">
-                            <line x1={hoveredPoint.x} y1="0" x2={hoveredPoint.x} y2={height} stroke="#3b82f6" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
-                            <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="6" className="fill-blue-600 stroke-white dark:stroke-zinc-900 stroke-2 shadow-lg" />
-                          </g>
-                        )}
-                      </svg>
-                    );
-                  })()}
-                </div>
-
-                <div className="flex justify-between items-center text-xs text-zinc-400 mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800">
-                  <span>{timeSeriesData[0]?.dateLabel || 'Início'}</span>
-                  <span>{timeSeriesData[Math.floor(timeSeriesData.length / 2)]?.dateLabel || ''}</span>
-                  <span>{timeSeriesData[timeSeriesData.length - 1]?.dateLabel || 'Hoje'}</span>
-                </div>
-
-                <div className="mt-5 pt-4 border-t border-zinc-100 dark:border-zinc-800 grid grid-cols-3 gap-2 text-xs font-bold text-zinc-500">
-                  <span>{formatNumber(rangeViews)} total views</span>
-                  <span className="text-center">{rangeClips.length} publicações</span>
-                  <span className="text-right text-blue-500">{formatNumber(rangeLikes)} gostos</span>
+                <div
+                  className={`mt-4 pt-4 border-t ${
+                    isDay ? 'border-zinc-100' : 'border-white/[0.06]'
+                  } grid grid-cols-3 gap-2 text-xs font-bold tabular-nums`}
+                >
+                  <div>
+                    <span className={muted}>Pico diário: </span>
+                    <span>
+                      {formatCompact(Math.max(...timeSeriesData.map((d) => d.views), 0))}
+                    </span>
+                  </div>
+                  <div className="text-center">
+                    <span className={muted}>Posts: </span>
+                    <span>{rangeClips.length}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className={muted}>Retenção média: </span>
+                    <span className="text-red-500">{totals.engagementRate.toFixed(1)}%</span>
+                  </div>
                 </div>
               </SectionCard>
 
-              {/* CARDS DE ESTATÍSTICAS AMPLIADOS */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4"> 
-                <StatCard label="Visualizações" value={formatNumber(rangeViews)} icon={<Eye size={22} />} accent="bg-blue-500/10 text-blue-500" isDay={isDay} onClick={() => goTo('views_detail')} /> 
-                <StatCard label="Gostos" value={formatNumber(rangeLikes)} icon={<Heart size={22} />} accent="bg-red-500/10 text-red-500" isDay={isDay} onClick={() => goTo('content_detail')} />
-                <StatCard label="Seguidores" value={formatNumber(followersCount)} icon={<Users size={22} />} accent="bg-green-500/10 text-green-500" isDay={isDay} onClick={() => goTo('followers_detail')} /> 
-                <StatCard label="Cortes" value={formatNumber(rangeClips.length)} icon={<Video size={22} />} accent="bg-purple-500/10 text-purple-500" isDay={isDay} onClick={() => goTo('content_detail')} /> 
-              </div> 
-
-              <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-                <div className="flex items-center justify-between"> 
-                  <div>
-                    <p className="font-extrabold text-base">Saúde do conteúdo</p> 
-                    <p className="text-xs text-zinc-500">Métricas dinâmicas do perfil.</p> 
-                  </div> 
-                  <BarChart2 size={20} className="text-blue-500" />
-                </div> 
-                <div className="grid grid-cols-3 gap-3 mt-6"> 
-                  <MetricMini label="Média/corte" value={formatNumber(averageViews)} />
-                  <MetricMini label="Engagement" value={`${engagementRate.toFixed(1)}%`} /> 
-                  <MetricMini label="Seguidores" value={formatNumber(followersCount)} /> 
-                </div>
-              </SectionCard> 
-
-              <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-                <div className="flex items-center justify-between mb-5"> 
-                  <div>
-                    <p className="font-extrabold text-base">O teu conteúdo em destaque</p> 
-                    <p className="text-xs text-zinc-500">Corte com melhor alcance.</p> 
-                  </div> 
-                  <Flame size={20} className="text-orange-500" />
-                </div> 
-                {bestClip ? ( 
-                  <button type="button" onClick={() => setSelectedClip(bestClip)} className={`w-full flex items-center gap-4 p-4 rounded-3xl border text-left transition-all ${isDay ? 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100' : 'bg-black/20 border-zinc-800 hover:bg-zinc-800'}`}> 
-                    <ClipThumbnail clip={bestClip} large />
-                    <div className="min-w-0 flex-1"> 
-                      <p className="font-black text-base truncate">{bestClip.title || 'Corte sem título'}</p> 
-                      <div className="flex gap-4 mt-1.5 text-xs text-zinc-500"> 
-                        <span>{formatNumber(getClipViews(bestClip))} views</span>
-                        <span>{formatNumber(getClipLikes(bestClip))} gostos</span> 
-                      </div> 
+              {/* SEGUNDA LINHA: DESEMPENHO POR FORMATO + ALCANCE POR PROVÍNCIA */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+                {/* BAR CHART: FORMATOS */}
+                <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <p className="text-base font-black tracking-tight">Desempenho por Formato</p>
+                      <p className={`text-xs ${muted}`}>
+                        Média de visualizações em Vídeos, Slides e Texto
+                      </p>
                     </div>
-                    <ChevronRight size={20} className="text-zinc-400" /> 
-                  </button> 
-                ) : (
-                  <EmptyState icon={<Video size={24} />} title="Ainda não tens conteúdo" text="Publica o teu primeiro corte para começares a recolher dados." /> 
-                )}
-              </SectionCard> 
+                    <BarChart2 size={18} className="text-red-500" />
+                  </div>
 
-              <div>
-                <p className="text-xs font-black text-zinc-500 uppercase tracking-widest mb-3">Explorar o perfil</p>
-                <div className="space-y-3"> 
-                  <ActionRow icon={<Eye size={20} />} title="Analisar visualizações" description="Descobre quais conteúdos geram alcance." color="text-blue-500" isDay={isDay} onClick={() => goTo('views_detail')} />
-                  <ActionRow icon={<UserPlus size={20} />} title="Ver quem te segue" description="Explora a lista de seguidores." color="text-green-500" isDay={isDay} onClick={() => goTo('followers_detail')} /> 
-                  <ActionRow icon={<Video size={20} />} title="Gerir os teus cortes" description="Ordena e abre publicações." color="text-purple-500" isDay={isDay} onClick={() => goTo('content_detail')} /> 
-                  <ActionRow icon={<Calendar size={20} />} title="Resumo mensal" description="Consulta o desempenho geral." color="text-blue-500" isDay={isDay} onClick={() => goTo('monthly')} />
-                  <ActionRow icon={<Award size={20} />} title="Práticas recomendadas" description="Dicas para melhorar o alcance." color="text-yellow-500" isDay={isDay} onClick={() => goTo('tips')} /> 
-                  <ActionRow icon={<Music size={20} />} title="Áudios do momento" description="Explora sons em alta." color="text-amber-500" isDay={isDay} onClick={() => goTo('trending_audio')} /> 
-                </div> 
+                  <div className="h-52 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={formatBreakdown}
+                        margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fill: axisColor, fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fill: axisColor, fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                          allowDecimals={false}
+                        />
+                        <Tooltip
+                          cursor={{ fill: isDay ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.04)' }}
+                          contentStyle={{
+                            backgroundColor: isDay ? '#ffffff' : '#18181b',
+                            border: `1px solid ${isDay ? '#e4e4e7' : '#27272a'}`,
+                            borderRadius: '14px',
+                            fontSize: '12px',
+                          }}
+                          formatter={(val: any) => [`${formatCompact(Number(val) || 0)} views médias`, 'Alcance']}
+                        />
+                        <Bar dataKey="avgViews" radius={[10, 10, 0, 0]} maxBarSize={48}>
+                          {formatBreakdown.map((entry) => (
+                            <Cell key={entry.key} fill={entry.color} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 mt-4">
+                    {formatBreakdown.map((item) => (
+                      <div
+                        key={item.key}
+                        className={`rounded-2xl p-3 ${
+                          isDay ? 'bg-zinc-50' : 'bg-white/[0.04]'
+                        }`}
+                      >
+                        <p className={`text-[11px] font-bold ${muted}`}>{item.name}</p>
+                        <p className="text-base font-black tabular-nums mt-0.5">{item.count}</p>
+                        <p className={`text-[11px] tabular-nums ${muted}`}>
+                          {formatCompact(item.views)} views
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </SectionCard>
+
+                {/* ALCANCE POR PROVÍNCIA (ANGOLA) + FUNIL DE INTERAÇÃO */}
+                <div className="space-y-4 sm:space-y-6">
+                  <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <p className="text-base font-black tracking-tight">Alcance por Província</p>
+                        <p className={`text-xs ${muted}`}>
+                          Onde as tuas publicações geram mais tráfego em Angola
+                        </p>
+                      </div>
+                      <MapPin size={18} className="text-red-500" />
+                    </div>
+
+                    {provinceBreakdown.length === 0 ? (
+                      <p className={`text-xs ${muted} py-4`}>
+                        Publica conteúdos com localização para ver o mapa de alcance provincial.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {provinceBreakdown.map((row) => (
+                          <div key={row.province}>
+                            <div className="flex items-center justify-between text-xs font-bold mb-1">
+                              <span>{row.province}</span>
+                              <span className="tabular-nums">
+                                {formatCompact(row.views)} views · {row.share}%
+                              </span>
+                            </div>
+                            <div
+                              className={`h-2 rounded-full overflow-hidden ${
+                                isDay ? 'bg-zinc-100' : 'bg-white/[0.07]'
+                              }`}
+                            >
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-red-600 to-orange-500"
+                                style={{ width: `${Math.max(row.share, 6)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </SectionCard>
+
+                  <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                    <p className="text-base font-black tracking-tight mb-3">Funil de Interações</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <FunnelChip
+                        isDay={isDay}
+                        icon={<Heart size={15} className="text-red-500" />}
+                        label="Gostos"
+                        value={formatCompact(totals.likes)}
+                      />
+                      <FunnelChip
+                        isDay={isDay}
+                        icon={<MessageCircle size={15} className="text-blue-500" />}
+                        label="Comentários"
+                        value={formatCompact(totals.comments)}
+                      />
+                      <FunnelChip
+                        isDay={isDay}
+                        icon={<Bookmark size={15} className="text-amber-500" />}
+                        label="Guardados"
+                        value={formatCompact(totals.saves)}
+                      />
+                      <FunnelChip
+                        isDay={isDay}
+                        icon={<Share2 size={15} className="text-emerald-500" />}
+                        label="Partilhas"
+                        value={formatCompact(totals.shares)}
+                      />
+                    </div>
+                  </SectionCard>
+                </div>
               </div>
-            </> 
-          )} 
 
-          {!selectedClip && !selectedFollower && activeSubView === 'views_detail' && ( 
-            <ViewsDetail isDay={isDay} clips={rangeClips} totalViews={rangeViews} totalLikes={rangeLikes} timeRange={timeRange} onSelectClip={setSelectedClip} /> 
-          )} 
+              {/* MELHOR PUBLICAÇÃO + ATALHOS DE EXPLORAÇÃO */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+                <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <p className="text-base font-black tracking-tight">Destaque do Canal</p>
+                      <p className={`text-xs ${muted}`}>Publicação com maior alcance real</p>
+                    </div>
+                    <Flame size={19} className="text-orange-500" />
+                  </div>
+                  {bestClip ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedClip(bestClip)}
+                      className={`w-full flex items-center gap-4 p-3.5 rounded-2xl border text-left transition ${
+                        isDay
+                          ? 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
+                          : 'bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <ClipThumbnail clip={bestClip} large />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-black text-sm sm:text-base truncate">
+                          {bestClip.title || 'Publicação sem título'}
+                        </p>
+                        <p className={`text-xs ${muted} mt-1 tabular-nums`}>
+                          {formatCompact(bestClip._views)} views · {formatCompact(bestClip._likes)} gostos ·{' '}
+                          {formatCompact(bestClip._comments)} comentários
+                        </p>
+                        <p className={`text-[11px] ${muted} mt-1`}>{formatDate(bestClip)}</p>
+                      </div>
+                      <ChevronRight size={18} className="text-zinc-400 shrink-0" />
+                    </button>
+                  ) : (
+                    <EmptyState
+                      icon={<Video size={24} />}
+                      title="Ainda sem publicações"
+                      text="Usa o botão + no feed para criar o teu primeiro vídeo, foto ou slide."
+                    />
+                  )}
+                </SectionCard>
 
-          {!selectedClip && !selectedFollower && activeSubView === 'followers_detail' && ( 
-            <FollowersDetail isDay={isDay} followersCount={followersCount} followers={filteredFollowers} search={searchFollower} setSearch={setSearchFollower} filter={followerFilter} setFilter={setFollowerFilter} timeRange={timeRange} onSelectFollower={setSelectedFollower} /> 
-          )} 
+                <SectionCard isDay={isDay} className="p-5 sm:p-6">
+                  <p className="text-base font-black tracking-tight mb-3">Explorar Relatórios</p>
+                  <div className="space-y-2">
+                    <ActionRow
+                      icon={<Eye size={18} />}
+                      title="Ranking por Visualizações"
+                      description="Compara o alcance entre todas as publicações"
+                      color="text-red-500"
+                      isDay={isDay}
+                      onClick={() => goTo('views_detail')}
+                    />
+                    <ActionRow
+                      icon={<UserPlus size={18} />}
+                      title="Audiência & Seguidores"
+                      description="Pesquisa e abre perfis de quem te segue"
+                      color="text-emerald-500"
+                      isDay={isDay}
+                      onClick={() => goTo('followers_detail')}
+                    />
+                    <ActionRow
+                      icon={<Video size={18} />}
+                      title="Biblioteca de Conteúdos"
+                      description="Ordena por mais vistos, mais gostados ou recentes"
+                      color="text-blue-500"
+                      isDay={isDay}
+                      onClick={() => goTo('content_detail')}
+                    />
+                    <ActionRow
+                      icon={<Music size={18} />}
+                      title="Áudios das Publicações"
+                      description="Sons mais usados nos teus vídeos e slides"
+                      color="text-amber-500"
+                      isDay={isDay}
+                      onClick={() => goTo('trending_audio')}
+                    />
+                    <ActionRow
+                      icon={<Award size={18} />}
+                      title="Recomendações do Criador"
+                      description="Passos práticos com base nos teus dados"
+                      color="text-purple-500"
+                      isDay={isDay}
+                      onClick={() => goTo('tips')}
+                    />
+                  </div>
+                </SectionCard>
+              </div>
+            </>
+          )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'content_detail' && ( 
-            <ContentDetail isDay={isDay} clips={sortedClips} sort={contentSort} setSort={setContentSort} onSelect={setSelectedClip} /> 
-          )} 
+          {!selectedClip && !selectedFollower && activeSubView === 'views_detail' && (
+            <ViewsDetail
+              isDay={isDay}
+              clips={rangeClips}
+              totalViews={totals.views}
+              totalLikes={totals.likes}
+              timeRange={timeRange}
+              onSelectClip={setSelectedClip}
+            />
+          )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'monthly' && ( 
-            <MonthlySummary isDay={isDay} clips={rangeClips} views={rangeViews} likes={rangeLikes} followers={rangeFollowers} timeRange={timeRange} /> 
-          )} 
+          {!selectedClip && !selectedFollower && activeSubView === 'followers_detail' && (
+            <FollowersDetail
+              isDay={isDay}
+              followersCount={followersCount}
+              followers={filteredFollowers}
+              search={searchFollower}
+              setSearch={setSearchFollower}
+              filter={followerFilter}
+              setFilter={setFollowerFilter}
+              timeRange={timeRange}
+              onSelectFollower={setSelectedFollower}
+            />
+          )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'tips' && ( 
-            <TipsView isDay={isDay} hasContent={publishedClips.length > 0} hasFollowers={followersCount > 0} hasLikes={totalLikes > 0} /> 
-          )} 
+          {!selectedClip && !selectedFollower && activeSubView === 'content_detail' && (
+            <ContentDetail
+              isDay={isDay}
+              clips={sortedClips}
+              sort={contentSort}
+              setSort={setContentSort}
+              onSelect={setSelectedClip}
+            />
+          )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'edits_inspiration' && ( 
-            <InspirationView isDay={isDay} /> 
-          )} 
+          {!selectedClip && !selectedFollower && activeSubView === 'monthly' && (
+            <MonthlySummary
+              isDay={isDay}
+              clips={rangeClips}
+              views={totals.views}
+              likes={totals.likes}
+              comments={totals.comments}
+              saves={totals.saves}
+              estimatedAOA={totals.estimatedAOA}
+              followers={rangeFollowers}
+              timeRange={timeRange}
+            />
+          )}
 
-          {!selectedClip && !selectedFollower && activeSubView === 'trending_audio' && ( 
-            <AudioView isDay={isDay} audios={audioTrends} onUse={(audio) => { if (onOpenAudio) { onOpenAudio({ title: audio.title, artist: audio.artist, url: audio.url, coverUrl: audio.coverUrl }); } else if (onUseAudio) { onUseAudio(audio); } else { showNotice(`Áudio "${audio.title}" selecionado.`); } }} /> 
-          )} 
+          {!selectedClip && !selectedFollower && activeSubView === 'tips' && (
+            <TipsView
+              isDay={isDay}
+              hasContent={enrichedClips.length > 0}
+              hasSlides={enrichedClips.some((c) => c._format === 'slides')}
+              hasFollowers={followersCount > 0}
+              engagementRate={totals.engagementRate}
+            />
+          )}
 
-        </div> 
+          {!selectedClip && !selectedFollower && activeSubView === 'trending_audio' && (
+            <AudioView
+              isDay={isDay}
+              audios={audioTrends}
+              onUse={(audio) => {
+                if (onOpenAudio) {
+                  onOpenAudio({
+                    title: audio.title,
+                    artist: audio.artist,
+                    url: audio.url,
+                    coverUrl: audio.coverUrl,
+                  });
+                } else if (onUseAudio) {
+                  onUseAudio(audio);
+                } else {
+                  showNotice(`Áudio "${audio.title}" selecionado.`);
+                }
+              }}
+            />
+          )}
+        </div>
       </main>
 
-      {notice && ( 
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[700] max-w-[90vw] px-5 py-3.5 rounded-2xl bg-zinc-950 text-white text-xs font-bold shadow-2xl" role="status"> 
-          {notice} 
-        </div> 
-      )} 
+      {notice && (
+        <div
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[700] max-w-[90vw] px-5 py-3 rounded-2xl bg-zinc-950 text-white text-xs font-bold shadow-2xl border border-white/10"
+          role="status"
+        >
+          {notice}
+        </div>
+      )}
     </div>
-  ); 
-}; 
+  );
+};
 
-const ClipDetail = ({ clip, isDay, onPlay }: { clip: any; isDay: boolean; onPlay: () => void; }) => { 
-  const views = getClipViews(clip);
-  const likes = getClipLikes(clip); 
-  const likeRate = views ? (likes / views) * 100 : 0; 
-  const retention = getNumber(clip?.retentionRate) || getNumber(clip?.averageWatchPercentage); 
-  const shares = getNumber(clip?.sharesCount) || getNumber(clip?.sharedBy?.length); 
-  const comments = getNumber(clip?.commentsCount) || getNumber(clip?.commentedBy?.length); 
+// ============================================================================
+// SUB-COMPONENTES
+// ============================================================================
 
-  return ( 
-    <div className="space-y-6"> 
-      <SectionCard isDay={isDay} className="p-6 sm:p-8">
-        <div className="flex gap-5"> 
-          <ClipThumbnail clip={clip} large /> 
-          <div className="min-w-0 flex-1"> 
-            <p className="text-xl font-black truncate">{clip?.title || 'Corte sem título'}</p> 
-            <p className="text-xs text-zinc-500 mt-1">{formatDate(clip)}</p>
-            <button type="button" onClick={onPlay} className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"> 
-              <Play size={15} fill="currentColor" /> Abrir conteúdo 
-            </button> 
-          </div>
-        </div> 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6"> 
-          <DetailMetric label="Visualizações" value={formatNumber(views)} /> 
-          <DetailMetric label="Gostos" value={formatNumber(likes)} /> 
-          <DetailMetric label="Taxa de gostos" value={`${likeRate.toFixed(1)}%`} /> 
-          <DetailMetric label="Partilhas" value={shares ? formatNumber(shares) : 'N/D'} />
-        </div> 
-      </SectionCard> 
-      <SectionCard isDay={isDay} className="p-6 sm:p-8">
-        <div className="flex items-center justify-between mb-5"> 
-          <div> 
-            <p className="font-extrabold text-base">Sinais de interação</p>
-            <p className="text-xs text-zinc-500">Métricas em tempo real.</p> 
-          </div> 
-          <TrendingUp size={20} className="text-blue-500" /> 
-        </div>
-        <div className="space-y-3"> 
-          <SignalRow label="Gostos" value={formatNumber(likes)} icon={<Heart size={18} />} color="text-red-500" /> 
-          <SignalRow label="Comentários" value={comments ? formatNumber(comments) : '0'} icon={<MessageCircle size={18} />} color="text-blue-500" /> 
-          <SignalRow label="Partilhas" value={shares ? formatNumber(shares) : '0'} icon={<Share2 size={18} />} color="text-purple-500" /> 
-          <SignalRow label="Retenção" value={retention ? `${retention.toFixed(0)}%` : 'N/D'} icon={<BarChart2 size={18} />} color="text-green-500" /> 
-        </div> 
-      </SectionCard> 
+const KpiTile = ({
+  isDay,
+  label,
+  value,
+  sub,
+  icon,
+  accent,
+  delta,
+  onClick,
+}: {
+  isDay: boolean;
+  label: string;
+  value: string;
+  sub: string;
+  icon: React.ReactNode;
+  accent: string;
+  delta?: number | null;
+  onClick?: () => void;
+}) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`text-left p-4 rounded-3xl border transition active:scale-[0.99] ${
+      isDay
+        ? 'bg-white border-zinc-200/90 hover:border-zinc-300'
+        : 'bg-[#111113] border-white/[0.08] hover:border-white/20'
+    }`}
+  >
+    <div className="flex items-center justify-between gap-2">
+      <div className={`w-9 h-9 rounded-2xl flex items-center justify-center ${accent}`}>{icon}</div>
+      {typeof delta === 'number' && delta !== 0 && (
+        <span
+          className={`text-[11px] font-black tabular-nums ${
+            delta > 0 ? 'text-emerald-500' : 'text-red-500'
+          }`}
+        >
+          {delta > 0 ? `+${delta}%` : `${delta}%`}
+        </span>
+      )}
     </div>
-  ); 
-}; 
-
-const ViewsDetail = ({ isDay, clips, totalViews, totalLikes, timeRange, onSelectClip }: { isDay: boolean; clips: any[]; totalViews: number; totalLikes: number; timeRange: TimeRange; onSelectClip: (clip: any) => void; }) => { 
-  const ordered = useMemo(() => [...clips].sort((a, b) => getClipViews(b) - getClipViews(a)), [clips]);
-  const maxViews = useMemo(() => Math.max(...ordered.map(getClipViews), 1), [ordered]);
-
-  return ( 
-    <div className="space-y-6"> 
-      <SectionCard isDay={isDay} className="p-6 sm:p-8">
-        <p className="text-xs font-extrabold text-zinc-500 uppercase tracking-widest">Visualizações</p>
-        <p className="text-4xl font-black mt-1.5">{formatNumber(totalViews)}</p> 
-        <p className="text-xs text-zinc-500 mt-1">{timeRange === 'all' ? 'Todos os conteúdos' : `Últimos ${timeRange} dias`}</p>
-        <div className="grid grid-cols-2 gap-4 mt-6"> 
-          <DetailMetric label="Gostos" value={formatNumber(totalLikes)} /> 
-          <DetailMetric label="Média por corte" value={formatNumber(clips.length ? Math.round(totalViews / clips.length) : 0)} /> 
-        </div>
-      </SectionCard> 
-      <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-        <div className="flex items-center justify-between mb-5">
-          <p className="font-extrabold text-base">Conteúdo por alcance</p> 
-          <ListFilter size={18} className="text-zinc-500" /> 
-        </div>
-        {ordered.length === 0 ? ( 
-          <EmptyState icon={<Eye size={24} />} title="Sem visualizações" text="Publica conteúdo para ver estatísticas." /> 
-        ) : ( 
-          <div className="space-y-4"> 
-            {ordered.map((clip, index) => {
-              const views = getClipViews(clip); 
-              const width = (views / maxViews) * 100; 
-              return (
-                <button type="button" key={clip?.id || index} onClick={() => onSelectClip(clip)} className="w-full text-left"> 
-                  <div className="flex items-center gap-4"> 
-                    <span className="w-6 text-xs font-black text-zinc-400">#{index + 1}</span> 
-                    <ClipThumbnail clip={clip} /> 
-                    <div className="flex-1 min-w-0"> 
-                      <div className="flex justify-between gap-2"> 
-                        <p className="text-sm font-bold truncate">{clip?.title || 'Corte sem título'}</p> 
-                        <span className="text-xs font-black text-blue-500">{formatNumber(views)}</span> 
-                      </div> 
-                      <div className="h-2 mt-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden">
-                        <div className="h-full bg-blue-600 rounded-full transition-all" style={{ width: `${width}%` }} /> 
-                      </div> 
-                    </div>
-                    <ChevronRight size={18} className="text-zinc-400" /> 
-                  </div> 
-                </button>
-              ); 
-            })} 
-          </div>
-        )} 
-      </SectionCard> 
-    </div>
-  ); 
-}; 
-
-const FollowersDetail = ({ isDay, followersCount, followers, search, setSearch, filter, setFilter, timeRange, onSelectFollower }: { isDay: boolean; followersCount: number; followers: any[]; search: string; setSearch: (value: string) => void; filter: FollowerFilter; setFilter: (value: FollowerFilter) => void; timeRange: TimeRange; onSelectFollower: (follower: any) => void; }) => ( 
-  <div className="space-y-6">
-    <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-      <div className="flex items-center justify-between"> 
-        <div>
-          <p className="text-xs font-extrabold text-zinc-500 uppercase tracking-widest">Seguidores</p>
-          <p className="text-4xl font-black mt-1.5">{formatNumber(followersCount)}</p>
-        </div> 
-        <div className="w-14 h-14 rounded-3xl bg-green-500/10 text-green-500 flex items-center justify-center"><Users size={26} /></div> 
-      </div> 
-      <div className="mt-6 relative">
-        <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400" /> 
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Pesquisar seguidores..." className={`w-full pl-11 pr-4 py-3.5 rounded-2xl border text-sm outline-none ${isDay ? 'bg-zinc-50 border-zinc-200' : 'bg-zinc-800 border-zinc-700'}`} /> 
-      </div>
-      <div className="flex gap-2.5 mt-4"> 
-        <button type="button" onClick={() => setFilter('all')} className={`px-4 py-2 rounded-full text-xs font-bold ${filter === 'all' ? 'bg-green-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}`}>Todos</button>
-        <button type="button" onClick={() => setFilter('recent')} className={`px-4 py-2 rounded-full text-xs font-bold ${filter === 'recent' ? 'bg-green-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}`}>{timeRange === 'all' ? 'Recentes' : `Últimos ${timeRange}d`}</button> 
-      </div>
-    </SectionCard> 
-    <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-      <div className="flex items-center justify-between mb-4">
-        <p className="font-extrabold text-base">Lista de seguidores</p> 
-        <span className="text-xs text-zinc-500">{followers.length} mostrados</span> 
-      </div> 
-      {followers.length === 0 ? (
-        <EmptyState icon={<Users size={24} />} title="Nenhum seguidor encontrado" text="Tenta alterar a pesquisa." />
-      ) : ( 
-        <div className="space-y-2"> 
-          {followers.map((follower, index) => (
-            <button type="button" key={follower?.id || follower?.uid || index} onClick={() => onSelectFollower(follower)} className={`w-full flex items-center gap-4 p-3.5 rounded-2xl text-left transition-all ${isDay ? 'hover:bg-zinc-50' : 'hover:bg-zinc-800'}`}> 
-              <Avatar user={follower} />
-              <div className="min-w-0 flex-1"> 
-                <p className="text-sm font-bold truncate">{getUserName(follower)}</p> 
-                <p className="text-xs text-zinc-500 truncate">{follower?.username ? `@${follower.username}` : 'Seguidor'}</p> 
-              </div> 
-              <div className="text-right"> 
-                <p className="text-[10px] text-zinc-400">{formatDate(follower)}</p> 
-                <ChevronRight size={16} className="ml-auto text-zinc-400 mt-1" />
-              </div> 
-            </button> 
-          ))}
-        </div> 
-      )} 
-    </SectionCard>
-  </div> 
-); 
-
-const FollowerDetail = ({ follower, isDay, onOpen }: { follower: any; isDay: boolean; onOpen: () => void; }) => ( 
-  <div className="space-y-6"> 
-    <SectionCard isDay={isDay} className="p-8 text-center"> 
-      <div className="flex justify-center"><Avatar user={follower} size="lg" /></div> 
-      <h3 className="text-2xl font-black mt-4">{getUserName(follower)}</h3> 
-      {follower?.username && (<p className="text-sm text-zinc-500 mt-1">@{follower.username}</p>)} 
-      <p className="text-xs text-zinc-500 mt-3">Segue o perfil desde {formatDate(follower)}.</p> 
-      <button type="button" onClick={onOpen} className="mt-6 inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 text-white text-xs font-bold"> 
-        Abrir perfil <ArrowUpRight size={15} />
-      </button> 
-    </SectionCard> 
-  </div> 
-); 
-
-const ContentDetail = ({ isDay, clips, sort, setSort, onSelect }: { isDay: boolean; clips: any[]; sort: ContentSort; setSort: (sort: ContentSort) => void; onSelect: (clip: any) => void; }) => (
-  <div className="space-y-6"> 
-    <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-      <div className="flex items-center justify-between gap-3">
-        <div> 
-          <p className="font-extrabold text-base">Os teus conteúdos</p> 
-          <p className="text-xs text-zinc-500">Seleciona um corte para ver as métricas.</p> 
-        </div>
-        <span className="text-sm font-black text-blue-500">{clips.length}</span> 
-      </div> 
-      <div className="flex gap-2.5 mt-5"> 
-        {[{ key: 'views', label: 'Mais vistos' }, { key: 'likes', label: 'Mais gostados' }, { key: 'recent', label: 'Recentes' }].map((option) => ( 
-          <button type="button" key={option.key} onClick={() => setSort(option.key as ContentSort)} className={`px-4 py-2 rounded-full text-xs font-bold ${sort === option.key ? 'bg-blue-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}`}> 
-            {option.label}
-          </button> 
-        ))} 
-      </div>
-    </SectionCard> 
-    <SectionCard isDay={isDay} className="p-6 sm:p-8"> 
-      {clips.length === 0 ? (
-        <EmptyState icon={<Video size={24} />} title="Nenhum corte" text="Publica conteúdo para começar." /> 
-      ) : (
-        <div className="space-y-3"> 
-          {clips.map((clip, index) => ( 
-            <button type="button" key={clip?.id || index} onClick={() => onSelect(clip)} className={`w-full flex items-center gap-4 p-4 rounded-3xl border text-left transition-all ${isDay ? 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100' : 'bg-black/20 border-zinc-800 hover:bg-zinc-800'}`}> 
-              <ClipThumbnail clip={clip} /> 
-              <div className="flex-1 min-w-0"> 
-                <p className="font-bold text-sm truncate">{clip?.title || 'Corte sem título'}</p> 
-                <p className="text-xs text-zinc-500 mt-1">{formatNumber(getClipViews(clip))} views · {formatNumber(getClipLikes(clip))} gostos</p> 
-                <p className="text-[10px] text-zinc-400 mt-1">{formatDate(clip)}</p>
-              </div> 
-              <ChevronRight size={18} className="text-zinc-400" /> 
-            </button> 
-          ))} 
-        </div> 
-      )} 
-    </SectionCard> 
-  </div> 
+    <p className={`text-[11px] font-bold uppercase tracking-wider mt-3 ${isDay ? 'text-zinc-500' : 'text-zinc-400'}`}>
+      {label}
+    </p>
+    <p className="text-xl sm:text-2xl font-black tabular-nums mt-0.5 truncate">{value}</p>
+    <p className={`text-[11px] mt-1 truncate ${isDay ? 'text-zinc-500' : 'text-zinc-400'}`}>{sub}</p>
+  </button>
 );
 
-const MonthlySummary = ({ isDay, clips, views, likes, followers, timeRange }: { isDay: boolean; clips: any[]; views: number; likes: number; followers: number; timeRange: TimeRange; }) => (
-  <div className="space-y-6"> 
-    <SectionCard isDay={isDay} className="p-8"> 
-      <Sparkles size={32} className="text-blue-500" />
-      <h3 className="text-xl font-black mt-4">Resumo do período</h3> 
-      <p className="text-xs text-zinc-500 mt-1.5 leading-relaxed">Estatísticas calculadas com base nas publicações ativas.</p> 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
-        <DetailMetric label="Cortes" value={formatNumber(clips.length)} /> 
-        <DetailMetric label="Views" value={formatNumber(views)} /> 
-        <DetailMetric label="Gostos" value={formatNumber(likes)} />
-        <DetailMetric label="Seguidores" value={formatNumber(followers)} /> 
-      </div> 
-      <div className="mt-6 p-4 rounded-2xl bg-blue-500/10 text-blue-500 text-xs flex gap-2.5 items-center">
-        <Info size={16} className="shrink-0" /> 
-        <span>Filtro ativo: {timeRange === 'all' ? 'todo o histórico' : `${timeRange} dias`}.</span> 
-      </div>
-    </SectionCard> 
-  </div> 
-); 
-
-const TipsView = ({ isDay, hasContent, hasFollowers, hasLikes }: { isDay: boolean; hasContent: boolean; hasFollowers: boolean; hasLikes: boolean; }) => { 
-  const tips = [
-    { done: hasContent, title: 'Publica conteúdo', text: 'Mantém vídeos e fotos curtas no teu feed.' }, 
-    { done: hasFollowers, title: 'Atrai comunidade', text: 'Partilha o link do teu perfil externamente.' }, 
-    { done: hasLikes, title: 'Foco no engagement', text: 'Cria títulos chamativos.' },
-    { done: true, title: 'Formato vertical', text: 'Otimizado para ecrãs de telemóvel.' }, 
-  ];
-  return ( 
-    <div className="space-y-4"> 
-      {tips.map((tip) => (
-        <SectionCard key={tip.title} isDay={isDay} className="p-5 flex items-start gap-4"> 
-          <CheckCircle2 size={20} className={tip.done ? 'text-green-500' : 'text-zinc-400'} />
-          <div> 
-            <p className="font-bold text-base">{tip.title}</p> 
-            <p className="text-xs text-zinc-500 leading-relaxed mt-1">{tip.text}</p> 
-          </div> 
-        </SectionCard> 
-      ))} 
-    </div> 
-  ); 
-}; 
-
-const InspirationView = ({ isDay }: { isDay: boolean }) => {
-  const ideas = [ 
-    { title: 'Futebol & Habilidades', text: 'Cortes rápidos de lances.', icon: <Flame size={18} /> },
-    { title: 'Lifestyle & Viagens', text: 'Rotinas e momentos do dia a dia.', icon: <Sparkles size={18} /> }, 
-    { title: 'Conversas & Citações', text: 'Frases marcantes e entrevistas.', icon: <MessageCircle size={18} /> }, 
-    { title: 'Cinema & Séries', text: 'Recomendações e cenas épicas.', icon: <Play size={18} /> },
-  ]; 
-  return ( 
-    <div className="space-y-6">
-      <SectionCard isDay={isDay} className="p-8"> 
-        <div className="flex items-center gap-2.5"> 
-          <Flame size={22} className="text-red-500" />
-          <h3 className="font-black text-lg">Ideias para Edits</h3> 
-        </div> 
-        <p className="text-xs text-zinc-500 mt-2">Usa estas categorias para impulsionar o teu alcance.</p>
-      </SectionCard> 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4"> 
-        {ideas.map((idea) => (
-          <SectionCard key={idea.title} isDay={isDay} className="p-6"> 
-            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center">{idea.icon}</div> 
-            <p className="font-bold text-base mt-4">{idea.title}</p> 
-            <p className="text-xs text-zinc-500 mt-1.5 leading-relaxed">{idea.text}</p> 
-          </SectionCard> 
-        ))} 
-      </div> 
-    </div> 
-  ); 
-}; 
-
-const AudioView = ({ isDay, audios, onUse }: { isDay: boolean; audios: AudioTrend[]; onUse: (audio: AudioTrend) => void; }) => ( 
-  <div className="space-y-6">
-    <SectionCard isDay={isDay} className="p-8"> 
-      <div className="flex items-center gap-2.5"> 
-        <Music size={22} className="text-amber-500" />
-        <h3 className="font-black text-lg">Áudios do momento</h3> 
-      </div> 
-      <p className="text-xs text-zinc-500 mt-2 leading-relaxed">Sons mais utilizados pela comunidade Bazar.</p>
-    </SectionCard> 
-    <div className="space-y-3"> 
-      {audios.map((audio) => (
-        <SectionCard key={audio.title} isDay={isDay} className="p-5 flex items-center gap-4"> 
-          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center"><Volume2 size={20} /></div> 
-          <div className="min-w-0 flex-1">
-            <p className="font-bold text-sm truncate">{audio.title}</p> 
-            <p className="text-xs text-zinc-500 mt-0.5">{audio.category} · {formatNumber(audio.uses)} utilizações</p> 
-          </div> 
-          <button type="button" onClick={() => onUse(audio)} className="px-4 py-2 rounded-full bg-blue-600 text-white text-xs font-bold">Usar</button>
-        </SectionCard> 
-      ))} 
-    </div>
-  </div> 
-); 
-
-const ClipThumbnail = ({ clip, large = false }: { clip: any; large?: boolean; }) => (
-  <div className={`shrink-0 rounded-2xl overflow-hidden bg-black shadow-md ${large ? 'w-20 h-28' : 'w-12 h-16'}`}> 
-    {clip?.thumbnailUrl || clip?.thumbnail || clip?.coverUrl ? (
-      <img src={clip.thumbnailUrl || clip.thumbnail || clip.coverUrl} alt="" className="w-full h-full object-cover" /> 
-    ) : clip?.videoUrl ? (
-      <video src={`${clip.videoUrl}#t=0.001`} className="w-full h-full object-cover" muted preload="metadata" />
-    ) : ( 
-      <div className="w-full h-full flex items-center justify-center text-zinc-600"><Play size={large ? 24 : 16} /></div> 
-    )} 
-  </div>
-); 
-
-const MetricMini = ({ label, value }: { label: string; value: string; }) => ( 
-  <div className="p-4 rounded-3xl bg-zinc-100 dark:bg-zinc-800/70">
-    <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">{label}</p> 
-    <p className="font-black text-lg mt-1">{value}</p> 
-  </div> 
-); 
-
-const DetailMetric = ({ label, value }: { label: string; value: string; }) => ( 
-  <div className="p-4 rounded-3xl bg-zinc-100 dark:bg-zinc-800/70">
-    <p className="text-[11px] text-zinc-500 font-bold uppercase tracking-wider">{label}</p> 
-    <p className="text-2xl font-black mt-1">{value}</p> 
-  </div> 
-); 
-
-const SignalRow = ({ label, value, icon, color }: { label: string; value: string; icon: React.ReactNode; color: string; }) => (
-  <div className="flex items-center justify-between p-4 rounded-3xl bg-zinc-100 dark:bg-zinc-800/70"> 
-    <div className={`flex items-center gap-3 ${color}`}> 
+const FunnelChip = ({
+  isDay,
+  icon,
+  label,
+  value,
+}: {
+  isDay: boolean;
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+}) => (
+  <div className={`rounded-2xl p-3 ${isDay ? 'bg-zinc-50' : 'bg-white/[0.04]'}`}>
+    <div className="flex items-center gap-1.5">
       {icon}
-      <span className="text-sm font-bold text-zinc-700 dark:text-zinc-200">{label}</span> 
-    </div> 
-    <span className="text-sm font-black">{value}</span> 
-  </div> 
-); 
+      <span className={`text-[11px] font-bold ${isDay ? 'text-zinc-500' : 'text-zinc-400'}`}>{label}</span>
+    </div>
+    <p className="text-lg font-black tabular-nums mt-1">{value}</p>
+  </div>
+);
 
-const ActionRow = ({ icon, title, description, color, isDay, onClick }: { icon: React.ReactNode; title: string; description: string; color: string; isDay: boolean; onClick: () => void; }) => ( 
-  <button type="button" onClick={onClick} className={`w-full p-5 flex items-center gap-4 rounded-3xl border shadow-sm text-left transition-all active:scale-[0.99] ${isDay ? 'bg-white border-zinc-200 hover:bg-zinc-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800'}`}> 
-    <div className={`w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center ${color}`}>{icon}</div> 
-    <div className="min-w-0 flex-1"> 
-      <p className="font-bold text-base">{title}</p>
-      <p className="text-xs text-zinc-500 mt-0.5">{description}</p> 
-    </div> 
-    <ChevronRight size={20} className="text-zinc-400" />
-  </button> 
-); 
+const ClipDetail = ({ clip, isDay, onPlay }: { clip: any; isDay: boolean; onPlay: () => void }) => {
+  const views = clip._views ?? getClipViews(clip);
+  const likes = clip._likes ?? getClipLikes(clip);
+  const comments = clip._comments ?? getClipComments(clip);
+  const saves = clip._saves ?? getClipSaves(clip);
+  const shares = clip._shares ?? getClipShares(clip);
+  const likeRate = views > 0 ? (likes / views) * 100 : 0;
 
-const EmptyState = ({ icon, title, text }: { icon: React.ReactNode; title: string; text: string; }) => ( 
-  <div className="py-12 text-center">
-    <div className="mx-auto w-14 h-14 rounded-3xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400">{icon}</div>
-    <p className="font-bold text-base mt-4">{title}</p> 
-    <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto leading-relaxed">{text}</p> 
-  </div> 
+  const chartData = [
+    { name: 'Gostos', total: likes, color: '#ef4444' },
+    { name: 'Comentários', total: comments, color: '#3b82f6' },
+    { name: 'Guardados', total: saves, color: '#f59e0b' },
+    { name: 'Partilhas', total: shares, color: '#10b981' },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <SectionCard isDay={isDay} className="p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row gap-5">
+          <ClipThumbnail clip={clip} large />
+          <div className="min-w-0 flex-1">
+            <p className="text-lg sm:text-xl font-black truncate">
+              {clip?.title || 'Publicação sem título'}
+            </p>
+            <p className={`text-xs mt-1 ${isDay ? 'text-zinc-500' : 'text-zinc-400'}`}>
+              {formatDate(clip)} · {clip?.province || 'Angola'}
+            </p>
+            <button
+              type="button"
+              onClick={onPlay}
+              className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-2xl bg-red-600 text-white text-xs font-black hover:bg-red-700 transition"
+            >
+              <Play size={15} fill="currentColor" /> Abrir publicação
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
+          <DetailMetric isDay={isDay} label="Visualizações" value={formatCompact(views)} />
+          <DetailMetric isDay={isDay} label="Gostos" value={formatCompact(likes)} />
+          <DetailMetric isDay={isDay} label="Taxa de gostos" value={`${likeRate.toFixed(1)}%`} />
+          <DetailMetric isDay={isDay} label="Receita est." value={formatAOA(views * 0.45 + likes * 0.85)} />
+        </div>
+      </SectionCard>
+
+      <SectionCard isDay={isDay} className="p-5 sm:p-6">
+        <p className="text-base font-black mb-4">Distribuição de Interações</p>
+        <div className="h-52 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={isDay ? '#e4e4e7' : '#27272a'} vertical={false} />
+              <XAxis dataKey="name" tick={{ fill: isDay ? '#71717a' : '#a1a1aa', fontSize: 11 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: isDay ? '#71717a' : '#a1a1aa', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: isDay ? '#ffffff' : '#18181b',
+                  border: `1px solid ${isDay ? '#e4e4e7' : '#27272a'}`,
+                  borderRadius: '14px',
+                  fontSize: '12px',
+                }}
+              />
+              <Bar dataKey="total" radius={[10, 10, 0, 0]} maxBarSize={52}>
+                {chartData.map((c) => (
+                  <Cell key={c.name} fill={c.color} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </SectionCard>
+    </div>
+  );
+};
+
+const ViewsDetail = ({
+  isDay,
+  clips,
+  totalViews,
+  totalLikes,
+  timeRange,
+  onSelectClip,
+}: {
+  isDay: boolean;
+  clips: any[];
+  totalViews: number;
+  totalLikes: number;
+  timeRange: TimeRange;
+  onSelectClip: (clip: any) => void;
+}) => {
+  const ordered = useMemo(() => [...clips].sort((a, b) => b._views - a._views), [clips]);
+  const maxViews = useMemo(() => Math.max(...ordered.map((c) => c._views), 1), [ordered]);
+
+  return (
+    <div className="space-y-5">
+      <SectionCard isDay={isDay} className="p-5 sm:p-6">
+        <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">Visualizações no período</p>
+        <p className="text-4xl font-black tabular-nums mt-1">{formatCompact(totalViews)}</p>
+        <p className="text-xs text-zinc-500 mt-1">
+          {timeRange === 'all' ? 'Todos os registos' : `Últimos ${timeRange} dias`}
+        </p>
+        <div className="grid grid-cols-2 gap-3 mt-5">
+          <DetailMetric isDay={isDay} label="Gostos" value={formatCompact(totalLikes)} />
+          <DetailMetric
+            isDay={isDay}
+            label="Média por post"
+            value={formatCompact(clips.length ? Math.round(totalViews / clips.length) : 0)}
+          />
+        </div>
+      </SectionCard>
+
+      <SectionCard isDay={isDay} className="p-5 sm:p-6">
+        <div className="flex items-center justify-between mb-4">
+          <p className="font-black text-base">Ranking por Alcance</p>
+          <ListFilter size={18} className="text-zinc-500" />
+        </div>
+        {ordered.length === 0 ? (
+          <EmptyState icon={<Eye size={24} />} title="Sem visualizações" text="Publica conteúdo para ver o ranking." />
+        ) : (
+          <div className="space-y-3.5">
+            {ordered.map((clip, i) => {
+              const pct = (clip._views / maxViews) * 100;
+              return (
+                <button
+                  type="button"
+                  key={clip.id || i}
+                  onClick={() => onSelectClip(clip)}
+                  className="w-full text-left flex items-center gap-3.5 py-1.5"
+                >
+                  <span className="w-6 text-xs font-black text-zinc-400 tabular-nums">#{i + 1}</span>
+                  <ClipThumbnail clip={clip} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex justify-between gap-2">
+                      <p className="text-sm font-bold truncate">{clip.title || 'Sem título'}</p>
+                      <span className="text-xs font-black text-red-500 tabular-nums">
+                        {formatCompact(clip._views)}
+                      </span>
+                    </div>
+                    <div className={`h-2 mt-2 rounded-full overflow-hidden ${isDay ? 'bg-zinc-100' : 'bg-white/[0.08]'}`}>
+                      <div className="h-full bg-red-600 rounded-full" style={{ width: `${Math.max(pct, 4)}%` }} />
+                    </div>
+                  </div>
+                  <ChevronRight size={17} className="text-zinc-400 shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </SectionCard>
+    </div>
+  );
+};
+
+const FollowersDetail = ({
+  isDay,
+  followersCount,
+  followers,
+  search,
+  setSearch,
+  filter,
+  setFilter,
+  timeRange,
+  onSelectFollower,
+}: {
+  isDay: boolean;
+  followersCount: number;
+  followers: any[];
+  search: string;
+  setSearch: (v: string) => void;
+  filter: FollowerFilter;
+  setFilter: (v: FollowerFilter) => void;
+  timeRange: TimeRange;
+  onSelectFollower: (f: any) => void;
+}) => (
+  <div className="space-y-5">
+    <SectionCard isDay={isDay} className="p-5 sm:p-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">Audiência total</p>
+          <p className="text-4xl font-black tabular-nums mt-1">{formatCompact(followersCount)}</p>
+        </div>
+        <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 text-emerald-500 flex items-center justify-center">
+          <Users size={24} />
+        </div>
+      </div>
+
+      <div className="mt-5 relative">
+        <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400" />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Pesquisar seguidor por nome ou @username..."
+          className={`w-full pl-11 pr-4 py-3 rounded-2xl border text-sm outline-none ${
+            isDay ? 'bg-zinc-50 border-zinc-200' : 'bg-white/[0.04] border-white/10'
+          }`}
+        />
+      </div>
+
+      <div className="flex gap-2 mt-3.5">
+        <button
+          type="button"
+          onClick={() => setFilter('all')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold ${
+            filter === 'all' ? 'bg-red-600 text-white' : isDay ? 'bg-zinc-100 text-zinc-600' : 'bg-white/[0.06] text-zinc-300'
+          }`}
+        >
+          Todos
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('recent')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold ${
+            filter === 'recent' ? 'bg-red-600 text-white' : isDay ? 'bg-zinc-100 text-zinc-600' : 'bg-white/[0.06] text-zinc-300'
+          }`}
+        >
+          {timeRange === 'all' ? 'Recentes' : `Últimos ${timeRange}d`}
+        </button>
+      </div>
+    </SectionCard>
+
+    <SectionCard isDay={isDay} className="p-5 sm:p-6">
+      <div className="flex items-center justify-between mb-3">
+        <p className="font-black text-base">Seguidores</p>
+        <span className="text-xs text-zinc-500 tabular-nums">{followers.length} visíveis</span>
+      </div>
+      {followers.length === 0 ? (
+        <EmptyState icon={<Users size={24} />} title="Nenhum seguidor encontrado" text="Ajusta o filtro ou a pesquisa." />
+      ) : (
+        <div className="space-y-1.5">
+          {followers.map((f, idx) => (
+            <button
+              type="button"
+              key={f?.id || f?.uid || idx}
+              onClick={() => onSelectFollower(f)}
+              className={`w-full flex items-center gap-3.5 p-3 rounded-2xl text-left transition ${
+                isDay ? 'hover:bg-zinc-50' : 'hover:bg-white/[0.05]'
+              }`}
+            >
+              <Avatar user={f} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold truncate">{getUserName(f)}</p>
+                <p className="text-xs text-zinc-500 truncate">
+                  {f?.username ? `@${f.username}` : 'Membro Bazar Social'}
+                </p>
+              </div>
+              <span className="text-[11px] text-zinc-400 shrink-0">{formatDate(f)}</span>
+              <ChevronRight size={16} className="text-zinc-400 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </SectionCard>
+  </div>
+);
+
+const FollowerDetail = ({ follower, isDay, onOpen }: { follower: any; isDay: boolean; onOpen: () => void }) => (
+  <SectionCard isDay={isDay} className="p-8 text-center">
+    <div className="flex justify-center">
+      <Avatar user={follower} size="lg" />
+    </div>
+    <h3 className="text-2xl font-black mt-4">{getUserName(follower)}</h3>
+    {follower?.username && <p className="text-sm text-zinc-500 mt-1">@{follower.username}</p>}
+    <p className="text-xs text-zinc-500 mt-2">Segue o canal desde {formatDate(follower)}.</p>
+    <button
+      type="button"
+      onClick={onOpen}
+      className="mt-6 inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-2xl bg-red-600 text-white text-xs font-black hover:bg-red-700"
+    >
+      Abrir perfil <ArrowUpRight size={15} />
+    </button>
+  </SectionCard>
+);
+
+const ContentDetail = ({
+  isDay,
+  clips,
+  sort,
+  setSort,
+  onSelect,
+}: {
+  isDay: boolean;
+  clips: any[];
+  sort: ContentSort;
+  setSort: (s: ContentSort) => void;
+  onSelect: (clip: any) => void;
+}) => (
+  <SectionCard isDay={isDay} className="p-5 sm:p-6 space-y-5">
+    <div className="flex items-center justify-between">
+      <div>
+        <p className="font-black text-base">Os teus conteúdos</p>
+        <p className="text-xs text-zinc-500">Toca numa publicação para abrir a análise detalhada.</p>
+      </div>
+      <span className="text-sm font-black text-red-500 tabular-nums">{clips.length}</span>
+    </div>
+
+    <div className="flex flex-wrap gap-2">
+      {(
+        [
+          ['views', 'Mais vistos'],
+          ['likes', 'Mais gostados'],
+          ['recent', 'Mais recentes'],
+        ] as [ContentSort, string][]
+      ).map(([k, label]) => (
+        <button
+          type="button"
+          key={k}
+          onClick={() => setSort(k)}
+          className={`px-4 py-2 rounded-xl text-xs font-bold ${
+            sort === k ? 'bg-red-600 text-white' : isDay ? 'bg-zinc-100 text-zinc-600' : 'bg-white/[0.06] text-zinc-300'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+
+    {clips.length === 0 ? (
+      <EmptyState icon={<Video size={24} />} title="Sem publicações" text="Cria o teu primeiro corte no botão +." />
+    ) : (
+      <div className="space-y-2.5">
+        {clips.map((clip, i) => (
+          <button
+            type="button"
+            key={clip.id || i}
+            onClick={() => onSelect(clip)}
+            className={`w-full flex items-center gap-3.5 p-3 rounded-2xl border text-left transition ${
+              isDay ? 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100' : 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.06]'
+            }`}
+          >
+            <ClipThumbnail clip={clip} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold truncate">{clip.title || 'Publicação sem título'}</p>
+              <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                {formatCompact(clip._views)} views · {formatCompact(clip._likes)} gostos ·{' '}
+                {clip._format === 'slides' ? 'Slides' : clip._format === 'text' ? 'Texto' : 'Vídeo'}
+              </p>
+            </div>
+            <ChevronRight size={17} className="text-zinc-400 shrink-0" />
+          </button>
+        ))}
+      </div>
+    )}
+  </SectionCard>
+);
+
+const MonthlySummary = ({
+  isDay,
+  clips,
+  views,
+  likes,
+  comments,
+  saves,
+  estimatedAOA,
+  followers,
+  timeRange,
+}: {
+  isDay: boolean;
+  clips: any[];
+  views: number;
+  likes: number;
+  comments: number;
+  saves: number;
+  estimatedAOA: number;
+  followers: number;
+  timeRange: TimeRange;
+}) => (
+  <SectionCard isDay={isDay} className="p-5 sm:p-6 space-y-5">
+    <div className="flex items-center justify-between">
+      <div>
+        <p className="font-black text-lg">Resumo & Monetização</p>
+        <p className="text-xs text-zinc-500">
+          {timeRange === 'all' ? 'Acumulado geral' : `Últimos ${timeRange} dias`}
+        </p>
+      </div>
+      <Calendar size={20} className="text-red-500" />
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <DetailMetric isDay={isDay} label="Publicações" value={String(clips.length)} />
+      <DetailMetric isDay={isDay} label="Visualizações" value={formatCompact(views)} />
+      <DetailMetric isDay={isDay} label="Gostos" value={formatCompact(likes)} />
+      <DetailMetric isDay={isDay} label="Comentários" value={formatCompact(comments)} />
+      <DetailMetric isDay={isDay} label="Guardados" value={formatCompact(saves)} />
+      <DetailMetric isDay={isDay} label="Novos seguidores" value={formatCompact(followers)} />
+    </div>
+
+    <div className={`p-4 rounded-2xl border ${isDay ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/20'}`}>
+      <div className="flex items-center gap-2 text-amber-500 font-black text-xs uppercase tracking-wider">
+        <Coins size={15} /> Estimativa de Monetização (AOA)
+      </div>
+      <p className="text-2xl font-black tabular-nums mt-1.5">{formatAOA(estimatedAOA)}</p>
+      <p className={`text-xs mt-1 ${isDay ? 'text-zinc-600' : 'text-zinc-300'}`}>
+        Valor indicativo calculado com base no teu alcance e interações reais na rede Bazar Social.
+      </p>
+    </div>
+  </SectionCard>
+);
+
+const TipsView = ({
+  isDay,
+  hasContent,
+  hasSlides,
+  hasFollowers,
+  engagementRate,
+}: {
+  isDay: boolean;
+  hasContent: boolean;
+  hasSlides: boolean;
+  hasFollowers: boolean;
+  engagementRate: number;
+}) => {
+  const tips = [
+    {
+      title: hasContent ? 'Mantém consistência semanal' : 'Publica o teu primeiro vídeo vertical',
+      text: hasContent
+        ? 'Criadores que publicam pelo menos 3 vezes por semana retêm até 2x mais audiência nas províncias.'
+        : 'Abre a câmara em ecrã inteiro no botão + e partilha um momento curto com a tua província.',
+    },
+    {
+      title: hasSlides ? 'Continua a combinar Vídeos e Slides' : 'Experimenta carrosséis de fotos com música',
+      text: 'Slides com 3 a 6 fotos e som de fundo aumentam o tempo de leitura e os guardados no perfil.',
+    },
+    {
+      title: engagementRate >= 5 ? 'O teu engagement está forte' : 'Incentiva respostas nos primeiros 3 segundos',
+      text:
+        engagementRate >= 5
+          ? 'Responde aos comentários logo na primeira hora para empurrar o corte para mais pessoas no feed.'
+          : 'Usa perguntas diretas na legenda e marca a província certa para aumentar comentários e partilhas.',
+    },
+    {
+      title: hasFollowers ? 'Publica Stories de 24h todos os dias' : 'Conecta-te em Grupos & Amigos',
+      text: 'Participar em comunidades temáticas da Bazar Social traz seguidores reais com interesses parecidos.',
+    },
+  ];
+
+  return (
+    <div className="space-y-3">
+      {tips.map((tip) => (
+        <SectionCard key={tip.title} isDay={isDay} className="p-5 flex items-start gap-3.5">
+          <div className="w-10 h-10 rounded-2xl bg-red-500/12 text-red-500 flex items-center justify-center shrink-0">
+            <Sparkles size={18} />
+          </div>
+          <div>
+            <p className="font-black text-sm">{tip.title}</p>
+            <p className={`text-xs mt-1 leading-relaxed ${isDay ? 'text-zinc-600' : 'text-zinc-400'}`}>
+              {tip.text}
+            </p>
+          </div>
+        </SectionCard>
+      ))}
+    </div>
+  );
+};
+
+const AudioView = ({
+  isDay,
+  audios,
+  onUse,
+}: {
+  isDay: boolean;
+  audios: AudioTrend[];
+  onUse: (audio: AudioTrend) => void;
+}) => (
+  <SectionCard isDay={isDay} className="p-5 sm:p-6">
+    <p className="font-black text-base mb-4">Áudios usados nas tuas publicações</p>
+    {audios.length === 0 ? (
+      <EmptyState
+        icon={<Music size={24} />}
+        title="Sem áudios registados"
+        text="Adiciona música aos teus vídeos ou slides para ver quais geram mais alcance."
+      />
+    ) : (
+      <div className="space-y-2.5">
+        {audios.map((audio) => (
+          <div
+            key={audio.url || audio.title}
+            className={`flex items-center gap-3.5 p-3 rounded-2xl border ${
+              isDay ? 'bg-zinc-50 border-zinc-200' : 'bg-white/[0.03] border-white/[0.07]'
+            }`}
+          >
+            <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+              <Music size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold truncate">{audio.title}</p>
+              <p className="text-xs text-zinc-500 truncate">
+                {audio.artist} · {audio.uses} {audio.uses === 1 ? 'uso' : 'usos'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUse(audio)}
+              className="px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-black shrink-0"
+            >
+              Usar
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+  </SectionCard>
+);
+
+const DetailMetric = ({ isDay, label, value }: { isDay: boolean; label: string; value: string }) => (
+  <div className={`rounded-2xl p-3.5 ${isDay ? 'bg-zinc-50' : 'bg-white/[0.04]'}`}>
+    <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{label}</p>
+    <p className="text-xl font-black tabular-nums mt-1">{value}</p>
+  </div>
+);
+
+const ActionRow = ({
+  icon,
+  title,
+  description,
+  color,
+  isDay,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  color: string;
+  isDay: boolean;
+  onClick: () => void;
+}) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full flex items-center gap-3.5 p-3 rounded-2xl text-left transition min-h-[56px] ${
+      isDay ? 'hover:bg-zinc-50' : 'hover:bg-white/[0.05]'
+    }`}
+  >
+    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${isDay ? 'bg-zinc-100' : 'bg-white/[0.06]'} ${color}`}>
+      {icon}
+    </div>
+    <div className="min-w-0 flex-1">
+      <p className="text-sm font-bold truncate">{title}</p>
+      <p className={`text-xs truncate ${isDay ? 'text-zinc-500' : 'text-zinc-400'}`}>{description}</p>
+    </div>
+    <ChevronRight size={17} className="text-zinc-400 shrink-0" />
+  </button>
+);
+
+const ClipThumbnail = ({ clip, large = false }: { clip: any; large?: boolean }) => {
+  const thumb = clip?.coverUrl || clip?.imageUrls?.[0];
+  const cls = large ? 'w-20 h-28 rounded-2xl' : 'w-12 h-16 rounded-xl';
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt=""
+        referrerPolicy="no-referrer"
+        className={`${cls} object-cover bg-zinc-900 shrink-0`}
+      />
+    );
+  }
+  const format = getClipFormat(clip);
+  return (
+    <div
+      className={`${cls} shrink-0 flex items-center justify-center text-white/70 ${
+        clip?.bgColor || 'bg-zinc-900'
+      }`}
+    >
+      {format === 'slides' ? (
+        <ImageIcon size={large ? 22 : 16} />
+      ) : format === 'text' ? (
+        <FileText size={large ? 22 : 16} />
+      ) : (
+        <Video size={large ? 22 : 16} />
+      )}
+    </div>
+  );
+};
+
+const EmptyState = ({
+  icon,
+  title,
+  text,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  text: string;
+}) => (
+  <div className="py-10 px-4 text-center flex flex-col items-center justify-center">
+    <div className="w-12 h-12 rounded-2xl bg-red-500/12 text-red-500 flex items-center justify-center mb-3">
+      {icon}
+    </div>
+    <p className="font-black text-sm">{title}</p>
+    <p className="text-xs text-zinc-500 mt-1 max-w-xs">{text}</p>
+  </div>
 );
 
 export default ProfileInsightsModal;

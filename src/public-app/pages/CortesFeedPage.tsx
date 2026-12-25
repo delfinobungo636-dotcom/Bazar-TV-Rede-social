@@ -30,17 +30,25 @@ const CortesFeedPage: React.FC = () => {
 
   useEffect(() => {
     const q = query(collection(db, 'clips'), orderBy('likesCount', 'desc'), limit(15));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const data: ClipItem[] = snapshot.docs.map(d => ({
-        id: d.id,
-        title: d.data().title || d.data().caption || 'Corte vertical Bazar TV',
-        author: d.data().author || '@criador',
-        likesCount: d.data().likesCount || 0,
-        commentsCount: d.data().commentsCount || 0,
-        videoUrl: d.data().videoUrl
-      }));
-      setClips(data);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const data: ClipItem[] = snapshot.docs.map(d => ({
+          id: d.id,
+          title: d.data().title || d.data().caption || 'Corte vertical Bazar TV',
+          author: d.data().author || '@criador',
+          likesCount: d.data().likesCount || 0,
+          commentsCount: d.data().commentsCount || 0,
+          videoUrl: d.data().videoUrl
+        }));
+        setClips(data);
+      },
+      (err) => {
+        if (err.code !== 'permission-denied') {
+          console.warn('Erro ao carregar cortes:', err.message);
+        }
+      }
+    );
     return () => unsub();
   }, []);
 

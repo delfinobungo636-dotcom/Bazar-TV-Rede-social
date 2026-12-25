@@ -148,7 +148,7 @@ export const TelemetryPage: React.FC = () => {
   const measureFirestoreLatency = useCallback(async () => {
     const start = performance.now();
     try {
-      await getDocs(query(collection(db, 'social_active_sessions'), limit(1)));
+      await getDocs(query(collection(db, 'active_sessions'), limit(1)));
       const duration = Math.round(performance.now() - start);
       setRealLatencyMs(duration);
       setLatencyHistory((prev) => [...prev.slice(-14), duration]);
@@ -197,13 +197,27 @@ export const TelemetryPage: React.FC = () => {
     };
 
     const unsub1 = onSnapshot(query(collection(db, "active_sessions"), limit(150)), (snap) => {
+      for (const k of Array.from(rawMap.keys())) {
+        if (k.startsWith('act_')) rawMap.delete(k);
+      }
       snap.docs.forEach(d => rawMap.set(`act_${d.id}`, { id: d.id, _collectionSource: 'active_sessions', ...d.data() }));
       processCombined();
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Telemetria active_sessions:', err.message);
+      }
     });
 
     const unsub2 = onSnapshot(query(collection(db, "social_active_sessions"), limit(150)), (snap) => {
+      for (const k of Array.from(rawMap.keys())) {
+        if (k.startsWith('soc_')) rawMap.delete(k);
+      }
       snap.docs.forEach(d => rawMap.set(`soc_${d.id}`, { id: d.id, _collectionSource: 'social_active_sessions', ...d.data() }));
       processCombined();
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Telemetria social_active_sessions:', err.message);
+      }
     });
 
     const unsubClips = onSnapshot(query(collection(db, 'clips'), limit(100)), (snap) => {
@@ -211,6 +225,10 @@ export const TelemetryPage: React.FC = () => {
         id: d.id, title: d.data().title || 'Corte sem título',
         authorName: d.data().authorName || 'Bazar Criador', viewsCount: d.data().viewsCount || 0,
       })));
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Telemetria clips:', err.message);
+      }
     });
 
     return () => { unsub1(); unsub2(); unsubClips(); };

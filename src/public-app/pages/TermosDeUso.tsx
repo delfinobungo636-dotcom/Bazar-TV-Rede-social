@@ -25,12 +25,12 @@ const TermosPage = () => {
         <div>
           <span className="text-[10px] font-black uppercase tracking-[0.3em] text-red-500">Legal • Comunidade</span>
           <h1 className="text-3xl sm:text-5xl font-black italic tracking-tighter mt-1 uppercase">TERMOS DE USO</h1>
-          <p className="text-xs text-zinc-500 font-mono mt-2">Atualizado para o ecossistema vertical e lives — Bazar TV Angola</p>
+          <p className="text-xs text-zinc-500 font-mono mt-2">Atualizado para o ecossistema vertical e lives — Bazar Social Angola</p>
         </div>
         <div className={`p-8 rounded-[2rem] border space-y-6 text-sm leading-relaxed ${l ? 'bg-white border-stone-300 text-stone-700' : 'bg-zinc-900/40 border-zinc-800 text-zinc-300'}`}>
           <section className="space-y-2">
             <h3 className="font-black text-base uppercase text-red-500">1. Aceitação do Ecossistema Social</h3>
-            <p>Ao aceder aos feeds de cortes verticais (9:16), salas de lives e grupos da comunidade na Bazar TV, concordas em respeitar as normas de convivência digital aplicadas a partir de Cabinda e para todo o território nacional e diáspora.</p>
+            <p>Ao aceder aos feeds de cortes verticais (9:16), salas de lives e grupos da comunidade na Bazar Social, concordas em respeitar as normas de convivência digital aplicadas a partir de Cabinda e para todo o território nacional e diáspora.</p>
           </section>
           <section className="space-y-2">
             <h3 className="font-black text-base uppercase text-red-500">2. Propriedade dos Cortes e Moderação</h3>

@@ -4,13 +4,16 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore'; 
-import { auth, db } from '../../shared/services/firebase';
+import { auth } from '../../shared/services/firebase';
+import { ensureUserProfileDocument } from '../../shared/services/userSyncService';
 
 export class AuthService {
   // --- LOGIN ---
   static async login(email: string, password: string) {
     const cred = await signInWithEmailAndPassword(auth, email, password);
+
+    // Garante que o documento users/{uid} existe e está completo no Firestore
+    await ensureUserProfileDocument(cred.user);
 
     // Registo de ID único do dispositivo para telemetria/sessões da rede social
     let deviceId = localStorage.getItem('bazar_device_id');
@@ -27,25 +30,13 @@ export class AuthService {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
 
     if (cred.user) {
-      await updateProfile(cred.user, { displayName: name });
+      await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
+      await ensureUserProfileDocument(cred.user, {
+        name: name.trim(),
+        username,
+        plan: 'membro',
+      });
     }
-
-    // Inicialização direta do perfil social (sem paywalls de cinema ou trial de planos)
-    const baseUsername = username || email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_');
-    
-    await setDoc(doc(db, 'users', cred.user.uid), {
-      uid: cred.user.uid,
-      name,
-      username: baseUsername,
-      email: cred.user.email,
-      role: 'user',
-      status: 'active',
-      profileImage: '',
-      bio: '',
-      followersCount: 0,
-      followingCount: 0,
-      createdAt: serverTimestamp(),
-    });
 
     return cred.user;
   }

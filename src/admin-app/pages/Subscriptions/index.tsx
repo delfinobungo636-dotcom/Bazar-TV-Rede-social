@@ -75,7 +75,7 @@ const Subscriptions = () => {
     }, () => {});
 
     // Sincronizando com a coleção unificada de sessões ativas da telemetria
-    const unsubscribeSessions = onSnapshot(collection(db, 'social_active_sessions'), (snapshot) => {
+    const unsubscribeSessions = onSnapshot(collection(db, 'active_sessions'), (snapshot) => {
       setActiveSessionsCount(snapshot.size);
     }, () => {});
 

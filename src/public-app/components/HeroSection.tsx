@@ -7,16 +7,17 @@ interface HeroSectionProps {
 
 const HeroSection = ({ onStart }: HeroSectionProps) => {
   return (
-    <div className="relative h-[92vh] min-h-[600px] w-full bg-[#050505] overflow-hidden flex flex-col justify-end">
+    <div className="relative min-h-[100dvh] w-full bg-[#050505] overflow-hidden flex flex-col justify-end">
       
       {/* 1. FUNDO COM PROFUNDIDADE CINEMATOGRÁFICA (VIGNETTE + SCALE) */}
       <div className="absolute inset-0 z-0 pointer-events-none">
         <img 
           src="https://firebasestorage.googleapis.com/v0/b/bazar-tv.firebasestorage.app/o/LandingPage%20images%2FIMG_3140.png?alt=media&token=7fbac419-1be1-42c8-9b9b-cfd8c2d3f55b" 
-          alt="Bazar TV Imersão" 
+          alt="Bazar Social — Cultura e Vídeos Verticais"
+          referrerPolicy="no-referrer"
           className="w-full h-full object-cover object-center opacity-75 scale-105 filter contrast-125"
           loading="eager"
-          fetchPriority="high"
+          {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>)}
         />
         {/* Camas de sombra OLED pesadas para destaque tipográfico */}
         <div className="absolute inset-0 bg-gradient-to-t from-[#050505] via-[#050505]/50 to-transparent"></div>
@@ -26,11 +27,9 @@ const HeroSection = ({ onStart }: HeroSectionProps) => {
       {/* 2. CONTEÚDO FLUTUANTE DE ALTO IMPACTO (ESTILO EDITORIAL/DIGITAL) */}
       <div className="relative z-10 w-full max-w-7xl mx-auto px-6 md:px-16 pb-14 md:pb-20">
         
-        {/* Micro-tag de localização / ecossistema */}
-        <div className="flex items-center gap-3 mb-6">
-          <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-          <span className="text-[11px] font-mono font-black uppercase tracking-[0.3em] text-red-500">
-            Angola • Live & Vertical Hub
+        <div className="flex items-center gap-2 mb-6">
+          <span className="text-xs font-semibold tracking-wide text-red-500">
+            Angola · Rede Social Vertical
           </span>
         </div>
 

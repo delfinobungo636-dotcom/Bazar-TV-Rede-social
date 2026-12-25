@@ -30,17 +30,25 @@ const CriadoresEmAltaPage: React.FC = () => {
 
   useEffect(() => {
     const q = query(collection(db, 'users'), orderBy('reachCount', 'desc'), limit(10));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const data: CreatorData[] = snapshot.docs.map(doc => ({
-        id: doc.id,
-        displayName: doc.data().displayName || 'Criador Anónimo',
-        handle: doc.data().handle || '@criador',
-        niche: doc.data().niche || 'Geral / Viral',
-        reachCount: doc.data().reachCount || Math.floor(Math.random() * 50000) + 5000,
-        verified: doc.data().verified !== false
-      }));
-      setCreators(data);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const data: CreatorData[] = snapshot.docs.map(doc => ({
+          id: doc.id,
+          displayName: doc.data().displayName || 'Criador Anónimo',
+          handle: doc.data().handle || '@criador',
+          niche: doc.data().niche || 'Geral / Viral',
+          reachCount: doc.data().reachCount || Math.floor(Math.random() * 50000) + 5000,
+          verified: doc.data().verified !== false
+        }));
+        setCreators(data);
+      },
+      (err) => {
+        if (err.code !== 'permission-denied') {
+          console.warn('Erro ao carregar criadores em alta:', err.message);
+        }
+      }
+    );
     return () => unsub();
   }, []);
 

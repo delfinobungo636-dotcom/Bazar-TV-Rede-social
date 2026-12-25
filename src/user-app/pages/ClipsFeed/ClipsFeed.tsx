@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import {
   Heart, Share2, Bookmark, Music, Sparkles, MessageCircle,
-  Camera, Loader2, CheckCircle2, Play, Plus, X
+  Camera, Loader2, CheckCircle2, Play, Plus, X, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
 // Importações dos serviços
@@ -68,7 +68,7 @@ interface StoryInfo {
   viewedBy?: string[];
 }
 
-const PHOTO_TOP_OFFSET_PX = 64;
+const PHOTO_TOP_OFFSET_PX = 0;
 const SWIPE_THRESHOLD_PX = 50;
 
 type ClipFeedCache = {
@@ -150,8 +150,14 @@ const ClipFeed: React.FC = () => {
   const [photoIndexes, setPhotoIndexes] = useState<Record<string, number>>({});
   const [dragState, setDragState] = useState<{ clipId: string; offsetPx: number } | null>(null);
   const touchStartXRef = useRef<number>(0);
+  const touchStartYRef = useRef<number>(0);
   const touchDeltaXRef = useRef<number>(0);
+  const photoDragAxisRef = useRef<'horizontal' | 'vertical' | null>(null);
   const draggingClipIdRef = useRef<string | null>(null);
+  const suppressMediaTapUntilRef = useRef<number>(0);
+  const wheelAccumXRef = useRef<number>(0);
+  const wheelLastTriggerRef = useRef<number>(0);
+  const wheelResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [savedClipIds, setSavedClipIds] = useState<string[]>([]);
   const [followingUserIds, setFollowingUserIds] = useState<string[]>([]);
@@ -179,14 +185,19 @@ const ClipFeed: React.FC = () => {
   }, []);
 
   const handleTouchStartOrMouseDown = () => {
+    if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
     holdTimeoutRef.current = setTimeout(() => setIsImmersiveMode(true), 800);
   };
 
-  const handleTouchEndOrMouseUp = () => {
+  const cancelHoldTimer = () => {
     if (holdTimeoutRef.current) {
       clearTimeout(holdTimeoutRef.current);
       holdTimeoutRef.current = null;
     }
+  };
+
+  const handleTouchEndOrMouseUp = () => {
+    cancelHoldTimer();
     if (isImmersiveMode) setIsImmersiveMode(false);
   };
 
@@ -585,6 +596,7 @@ const ClipFeed: React.FC = () => {
   };
 
   const handleMediaTap = (uniqueKey: string) => {
+    if (Date.now() < suppressMediaTapUntilRef.current) return;
     const media = mediaRefs.current[uniqueKey];
     if (!soundEnabled) setSoundEnabled(true);
     if (!hasInteracted) setHasInteracted(true);
@@ -751,7 +763,7 @@ const ClipFeed: React.FC = () => {
   const handleNativeShare = async (clip: ClipItem) => {
     const shareUrl = `${window.location.origin}/clips?clip=${clip.id}`;
     const shareData = {
-      title: `${clip.title} — Bazar TV`,
+      title: `${clip.title} — Bazar Social`,
       text: `Vê este corte: ${clip.title}`,
       url: shareUrl,
     };
@@ -766,12 +778,12 @@ const ClipFeed: React.FC = () => {
     try {
       setIsDownloading(true);
       setDownloadProgress(10);
-      showShareToast('A gerar vídeo com vinheta Bazar TV...');
+      showShareToast('A gerar vídeo com vinheta Bazar Social...');
 
       await downloadVideoWithBumper({
         videoUrl: clip.videoUrl,
         authorName: clip.authorName || 'Membro Bazar',
-        title: clip.title || 'Corte Bazar TV',
+        title: clip.title || 'Corte Bazar Social',
         onProgress: (progress) => setDownloadProgress(progress),
       });
 
@@ -787,44 +799,168 @@ const ClipFeed: React.FC = () => {
     }
   };
 
-  const handlePhotoTouchStart = (e: React.TouchEvent, clipId: string) => {
-    touchStartXRef.current = e.touches[0].clientX;
+  const startPhotoDrag = (clientX: number, clientY: number, clipId: string) => {
+    touchStartXRef.current = clientX;
+    touchStartYRef.current = clientY;
     touchDeltaXRef.current = 0;
+    photoDragAxisRef.current = null;
     draggingClipIdRef.current = clipId;
   };
 
-  const handlePhotoTouchMove = (e: React.TouchEvent, clip: ClipItem) => {
+  const movePhotoDrag = (clientX: number, clientY: number, clip: ClipItem) => {
     if (draggingClipIdRef.current !== clip.id) return;
     const total = clip.imageUrls?.length || 1;
     if (total <= 1) return;
-    const delta = e.touches[0].clientX - touchStartXRef.current;
-    touchDeltaXRef.current = delta;
-    setDragState({ clipId: clip.id, offsetPx: delta });
+
+    const dx = clientX - touchStartXRef.current;
+    const dy = clientY - touchStartYRef.current;
+
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+      cancelHoldTimer();
+    }
+
+    if (!photoDragAxisRef.current) {
+      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
+        photoDragAxisRef.current = 'horizontal';
+      } else if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 6) {
+        photoDragAxisRef.current = 'vertical';
+      } else {
+        return;
+      }
+    }
+
+    if (photoDragAxisRef.current !== 'horizontal') return;
+
+    touchDeltaXRef.current = dx;
+    setDragState({ clipId: clip.id, offsetPx: dx });
   };
 
-  const handlePhotoTouchEnd = (clip: ClipItem) => {
+  const endPhotoDrag = (clip: ClipItem) => {
     if (draggingClipIdRef.current !== clip.id) {
       draggingClipIdRef.current = null;
+      photoDragAxisRef.current = null;
       setDragState(null);
       return;
     }
+    const wasHorizontal = photoDragAxisRef.current === 'horizontal';
     const total = clip.imageUrls?.length || 1;
     const current = photoIndexes[clip.id] || 0;
     const delta = touchDeltaXRef.current;
-    let next = current;
-    if (delta <= -SWIPE_THRESHOLD_PX && current < total - 1) next = current + 1;
-    else if (delta >= SWIPE_THRESHOLD_PX && current > 0) next = current - 1;
-    if (next !== current) setPhotoIndexes((prev) => ({ ...prev, [clip.id]: next }));
+    if (wasHorizontal && Math.abs(delta) > 8) {
+      suppressMediaTapUntilRef.current = Date.now() + 250;
+      let next = current;
+      if (delta <= -SWIPE_THRESHOLD_PX && current < total - 1) next = current + 1;
+      else if (delta >= SWIPE_THRESHOLD_PX && current > 0) next = current - 1;
+      if (next !== current) setPhotoIndexes((prev) => ({ ...prev, [clip.id]: next }));
+    }
     draggingClipIdRef.current = null;
+    photoDragAxisRef.current = null;
     touchDeltaXRef.current = 0;
     setDragState(null);
   };
+
+  const handlePhotoTouchStart = (e: React.TouchEvent, clipId: string) => {
+    if (e.touches.length !== 1) return;
+    startPhotoDrag(e.touches[0].clientX, e.touches[0].clientY, clipId);
+  };
+
+  const handlePhotoTouchMove = (e: React.TouchEvent, clip: ClipItem) => {
+    if (e.touches.length !== 1) return;
+    movePhotoDrag(e.touches[0].clientX, e.touches[0].clientY, clip);
+  };
+
+  const handlePhotoTouchEnd = (clip: ClipItem) => {
+    endPhotoDrag(clip);
+  };
+
+  const handlePhotoMouseDown = (e: React.MouseEvent, clipId: string) => {
+    if (e.button !== 0) return;
+    startPhotoDrag(e.clientX, e.clientY, clipId);
+  };
+
+  const handlePhotoMouseMove = (e: React.MouseEvent, clip: ClipItem) => {
+    if (draggingClipIdRef.current !== clip.id) return;
+    movePhotoDrag(e.clientX, e.clientY, clip);
+  };
+
+  const handlePhotoMouseUp = (clip: ClipItem) => {
+    if (draggingClipIdRef.current !== clip.id) return;
+    endPhotoDrag(clip);
+  };
+
+  // Suporte nativo para gesto horizontal com 2 dedos no trackpad (Mac/Windows)
+  const handlePhotoWheel = (e: React.WheelEvent, clip: ClipItem) => {
+    const total = clip.imageUrls?.length || 1;
+    if (total <= 1) return;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || Math.abs(e.deltaX) < 3) return;
+
+    const now = Date.now();
+    if (now - wheelLastTriggerRef.current < 340) return;
+
+    wheelAccumXRef.current += e.deltaX;
+    if (wheelResetTimerRef.current) clearTimeout(wheelResetTimerRef.current);
+    wheelResetTimerRef.current = setTimeout(() => {
+      wheelAccumXRef.current = 0;
+    }, 180);
+
+    if (Math.abs(wheelAccumXRef.current) >= 35) {
+      const direction = wheelAccumXRef.current > 0 ? 1 : -1;
+      wheelAccumXRef.current = 0;
+      wheelLastTriggerRef.current = now;
+      setPhotoIndexes((prev) => {
+        const current = prev[clip.id] || 0;
+        const next = Math.max(0, Math.min(total - 1, current + direction));
+        return { ...prev, [clip.id]: next };
+      });
+    }
+  };
+
+  const stepPhotoSlide = (e: React.MouseEvent, clipId: string, total: number, delta: number) => {
+    e.stopPropagation();
+    setPhotoIndexes((prev) => {
+      const current = prev[clipId] || 0;
+      const next = Math.max(0, Math.min(total - 1, current + delta));
+      return { ...prev, [clipId]: next };
+    });
+  };
+
+  // Navegação por teclado no computador (Setas Cima/Baixo para vídeos, Esquerda/Direita para slides de fotos)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (openCommentsForClipId || selectedAudioClip || isImmersivePublishOpen || isStoryModalOpen || activeStoryView || shareTargetClip) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const container = containerRef.current;
+        if (!container || clips.length === 0) return;
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex = Math.max(0, Math.min(clips.length - 1, activeClipIndexRef.current + delta));
+        container.scrollTo({ top: nextIndex * container.clientHeight, behavior: 'smooth' });
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const activeClip = clips[activeClipIndexRef.current];
+        const total = activeClip?.imageUrls?.length || 0;
+        if (!activeClip || total <= 1) return;
+        e.preventDefault();
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        setPhotoIndexes((prev) => {
+          const current = prev[activeClip.id] || 0;
+          const next = Math.max(0, Math.min(total - 1, current + delta));
+          return { ...prev, [activeClip.id]: next };
+        });
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [clips, openCommentsForClipId, selectedAudioClip, isImmersivePublishOpen, isStoryModalOpen, activeStoryView, shareTargetClip]);
 
   if (loading) {
     return (
       <div className="fixed inset-0 z-40 bg-zinc-950 flex flex-col items-center justify-center text-white">
         <div className="w-10 h-10 border-4 border-red-600 border-t-transparent rounded-full animate-spin" />
-        <span className="mt-3 text-xs font-bold text-zinc-400">A carregar Bazar TV...</span>
+        <span className="mt-3 text-xs font-bold text-zinc-400">A carregar Bazar Social...</span>
       </div>
     );
   }
@@ -847,10 +983,9 @@ const ClipFeed: React.FC = () => {
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-40 w-screen h-[100dvh] overflow-y-scroll snap-y snap-mandatory bg-black text-white scrollbar-none select-none"
+      className="fixed inset-0 z-40 w-screen h-[100dvh] overflow-y-scroll overscroll-y-contain snap-y snap-mandatory bg-black text-white scrollbar-none select-none"
       style={{
-        paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
+        WebkitOverflowScrolling: 'touch',
       }}
     >
       {clips.map((clip, idx) => {
@@ -899,9 +1034,11 @@ const ClipFeed: React.FC = () => {
             data-unique-key={clip.uniqueKey}
             data-clip-id={clip.id}
             data-index={idx}
-            className="clip-item-container h-[100dvh] w-full snap-start relative flex items-center justify-center bg-zinc-950 overflow-hidden"
+            className="clip-item-container h-[100dvh] w-full snap-start snap-always relative flex items-center justify-center bg-zinc-950 overflow-hidden"
             onTouchStart={handleTouchStartOrMouseDown}
+            onTouchMove={cancelHoldTimer}
             onTouchEnd={handleTouchEndOrMouseUp}
+            onTouchCancel={handleTouchEndOrMouseUp}
             onMouseDown={handleTouchStartOrMouseDown}
             onMouseUp={handleTouchEndOrMouseUp}
           >
@@ -950,11 +1087,17 @@ const ClipFeed: React.FC = () => {
                       style={{ backgroundImage: `url(${activePhotoUrl})` }}
                     />
                     <div
-                      className="absolute inset-x-0 bottom-0 flex items-center overflow-hidden touch-pan-y"
+                      className={`absolute inset-x-0 bottom-0 flex items-center overflow-hidden touch-pan-y ${totalPhotos > 1 ? 'cursor-grab active:cursor-grabbing' : ''}`}
                       style={{ top: `${PHOTO_TOP_OFFSET_PX}px` }}
                       onTouchStart={(e) => handlePhotoTouchStart(e, clip.id)}
                       onTouchMove={(e) => handlePhotoTouchMove(e, clip)}
                       onTouchEnd={() => handlePhotoTouchEnd(clip)}
+                      onTouchCancel={() => handlePhotoTouchEnd(clip)}
+                      onMouseDown={(e) => handlePhotoMouseDown(e, clip.id)}
+                      onMouseMove={(e) => handlePhotoMouseMove(e, clip)}
+                      onMouseUp={() => handlePhotoMouseUp(clip)}
+                      onMouseLeave={() => handlePhotoMouseUp(clip)}
+                      onWheel={(e) => handlePhotoWheel(e, clip)}
                     >
                       <div
                         className={`flex h-full w-full ${
@@ -980,16 +1123,44 @@ const ClipFeed: React.FC = () => {
                       </div>
                     </div>
                     {totalPhotos > 1 && !isImmersiveMode && (
-                      <div className="absolute bottom-32 inset-x-0 flex justify-center items-center gap-1.5 z-30 pointer-events-none">
-                        {clip.imageUrls!.map((_, pIdx) => (
-                          <div
-                            key={pIdx}
-                            className={`h-1.5 rounded-full transition-all ${
-                              currentPhotoIdx === pIdx ? 'w-6 bg-red-500' : 'w-1.5 bg-white/40'
-                            }`}
-                          />
-                        ))}
-                      </div>
+                      <>
+                        {currentPhotoIdx > 0 && (
+                          <button
+                            type="button"
+                            aria-label="Foto anterior"
+                            onClick={(e) => stepPhotoSlide(e, clip.id, totalPhotos, -1)}
+                            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md text-white items-center justify-center transition-all cursor-pointer active:scale-90"
+                          >
+                            <ChevronLeft size={22} />
+                          </button>
+                        )}
+                        {currentPhotoIdx < totalPhotos - 1 && (
+                          <button
+                            type="button"
+                            aria-label="Próxima foto"
+                            onClick={(e) => stepPhotoSlide(e, clip.id, totalPhotos, 1)}
+                            className="hidden sm:flex absolute right-20 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md text-white items-center justify-center transition-all cursor-pointer active:scale-90"
+                          >
+                            <ChevronRight size={22} />
+                          </button>
+                        )}
+                        <div className="absolute bottom-32 inset-x-0 flex justify-center items-center gap-1.5 z-30">
+                          {clip.imageUrls!.map((_, pIdx) => (
+                            <button
+                              key={pIdx}
+                              type="button"
+                              aria-label={`Slide ${pIdx + 1}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPhotoIndexes((prev) => ({ ...prev, [clip.id]: pIdx }));
+                              }}
+                              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                currentPhotoIdx === pIdx ? 'w-6 bg-red-500' : 'w-1.5 bg-white/40 hover:bg-white/70'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
                     )}
                   </div>
                 ) : (

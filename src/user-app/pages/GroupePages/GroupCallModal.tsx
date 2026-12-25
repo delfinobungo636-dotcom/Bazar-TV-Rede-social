@@ -164,6 +164,8 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
       const next = snap.docs.map((d) => d.data() as Participant);
       setParticipants(next);
       participantIdsRef.current = next.map((p) => p.uid).filter((uid) => uid !== myUid);
+    }, (err) => {
+      if (err.code !== 'permission-denied') console.warn('Erro ao ouvir participantes:', err.message);
     });
   }, [callId, group.id, isOpen, myUid]);
 
@@ -211,6 +213,8 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
           console.error('WebRTC signal error:', error);
         }
       }
+    }, (err) => {
+      if (err.code !== 'permission-denied') console.warn('Erro ao ouvir sinais WebRTC:', err.message);
     });
   }, [callId, group.id, isOpen, myUid]);
 
@@ -228,6 +232,9 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
             await ensurePeer(participant.uid, true);
           }
         }
+      },
+      (err) => {
+        if (err.code !== 'permission-denied') console.warn('Erro ao sincronizar pares da chamada:', err.message);
       }
     );
 

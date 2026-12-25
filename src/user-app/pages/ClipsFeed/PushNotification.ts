@@ -1,76 +1,114 @@
 // ==========================================
-// src/shared/services/pushNotifications.ts
-//
-// Chama initPushNotifications(user.uid) uma vez, depois do login
-// (ex: dentro do teu AuthProvider ou logo a seguir ao ecrã de login),
-// não em cada render. Chama removePushToken(user.uid) no logout, se
-// quiseres parar de receber push naquele aparelho.
-//
-// IMPORTANTE: precisas de:
-// 1) Ter public/firebase-messaging-sw.js publicado (ficheiro em anexo).
-// 2) Substituir '<TUA_VAPID_KEY>' abaixo pela tua chave real:
-//    Firebase Console → Definições do projeto → Cloud Messaging →
-//    "Certificados Web Push" → gera/copia a chave pública.
-// 3) O teu firebase.ts precisa de exportar também `app`
-//    (o resultado de initializeApp(...)), não só `db`.
+// PushNotification.ts — Web Push + FCM (Bazar TV Social)
 // ==========================================
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging';
 import { doc, updateDoc, arrayUnion, arrayRemove, setDoc } from 'firebase/firestore';
-import { app, db } from '../../../shared/services/firebase';
+import { app, db, firebaseConfig } from '../../../shared/services/firebase';
 
-const VAPID_KEY = '<TUA_VAPID_KEY>';
+const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY || '';
 
-export async function initPushNotifications(userId: string): Promise<void> {
+let foregroundListenerAttached = false;
+
+export async function requestPushPermissionAndRegister(userId: string): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') return 'denied';
+  await initPushNotifications(userId, true);
+  return 'granted';
+}
+
+export async function initPushNotifications(
+  userId: string,
+  allowPrompt = false
+): Promise<string | null> {
+  if (!userId || typeof window === 'undefined') return null;
+
   try {
-    const supported = await isSupported();
-    if (!supported || !('serviceWorker' in navigator)) {
-      console.warn('Push notifications não suportadas neste navegador.');
-      return;
+    if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+      return null;
     }
 
-    const permission = await Notification.requestPermission();
+    let permission = Notification.permission;
+    if (permission === 'default' && allowPrompt) {
+      permission = await Notification.requestPermission();
+    }
     if (permission !== 'granted') {
-      console.warn('Utilizador recusou permissão de notificações.');
-      return;
+      return null;
     }
 
-    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    const supported = await isSupported().catch(() => false);
+    if (!supported) return null;
+
+    const swParams = new URLSearchParams({
+      apiKey: firebaseConfig.apiKey,
+      authDomain: firebaseConfig.authDomain,
+      projectId: firebaseConfig.projectId,
+      storageBucket: firebaseConfig.storageBucket,
+      messagingSenderId: firebaseConfig.messagingSenderId,
+      appId: firebaseConfig.appId,
+    });
+
+    const registration = await navigator.serviceWorker
+      .register(`/firebase-messaging-sw.js?${swParams.toString()}`, {
+        scope: '/firebase-cloud-messaging-push-scope',
+      })
+      .catch(() => navigator.serviceWorker.ready);
+
     const messaging = getMessaging(app);
+
+    if (!foregroundListenerAttached) {
+      foregroundListenerAttached = true;
+      onMessage(messaging, (payload) => {
+        const title = payload.notification?.title || payload.data?.title || 'Bazar Social';
+        const body = payload.notification?.body || payload.data?.body || '';
+        if (Notification.permission === 'granted') {
+          new Notification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+          });
+        }
+      });
+    }
+
+    // Só gera token Web Push quando a chave VAPID pública está configurada
+    if (!VAPID_KEY || VAPID_KEY.includes('<')) {
+      return null;
+    }
 
     const token = await getToken(messaging, {
       vapidKey: VAPID_KEY,
-      serviceWorkerRegistration: registration
+      serviceWorkerRegistration: registration,
     });
 
-    if (!token) {
-      console.warn('Não foi possível gerar o token FCM.');
-      return;
-    }
+    if (!token) return null;
 
-    // Guarda o token no perfil do utilizador (merge: não apaga o resto do doc)
-    await setDoc(doc(db, 'users', userId), { fcmTokens: arrayUnion(token) }, { merge: true });
+    await setDoc(
+      doc(db, 'users', userId),
+      {
+        fcmTokens: arrayUnion(token),
+        pushNotificationsEnabled: true,
+      },
+      { merge: true }
+    );
 
-    // Mensagens recebidas com a app ABERTA (primeiro plano) — o FCM não
-    // mostra notificação do sistema sozinho neste caso, por isso tratamos
-    // aqui manualmente (ex: um toast simples).
-    onMessage(messaging, (payload) => {
-      const title = payload.notification?.title || 'Bazar TV';
-      const body = payload.notification?.body || '';
-
-      if (Notification.permission === 'granted') {
-        new Notification(title, { body, icon: '/icon-192.png' });
-      }
-    });
+    localStorage.setItem('bazar_fcm_token', token);
+    return token;
   } catch (err) {
-    console.error('Erro ao configurar push notifications:', err);
+    console.warn('Push notifications indisponíveis neste ambiente:', err);
+    return null;
   }
 }
 
 export async function removePushToken(userId: string, token?: string): Promise<void> {
-  if (!token) return;
+  const tokenToRemove = token || localStorage.getItem('bazar_fcm_token') || '';
+  if (!userId || !tokenToRemove) return;
   try {
-    await updateDoc(doc(db, 'users', userId), { fcmTokens: arrayRemove(token) });
-  } catch (err) {
-    console.error('Erro ao remover token de push:', err);
+    await updateDoc(doc(db, 'users', userId), { fcmTokens: arrayRemove(tokenToRemove) });
+    localStorage.removeItem('bazar_fcm_token');
+  } catch {
+    // Ignora falha no logout
   }
 }

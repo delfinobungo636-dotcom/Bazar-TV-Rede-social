@@ -55,6 +55,10 @@ export class WebRTCService {
       } else {
         onStatusChange(data.status);
       }
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir chamadas recebidas:', err.message);
+      }
     });
     return () => { if (this.incomingUnsub) { this.incomingUnsub(); this.incomingUnsub = null; } };
   }
@@ -104,6 +108,10 @@ export class WebRTCService {
         await this.pc.setRemoteDescription(new RTCSessionDescription(data.answer));
       }
       onStatusChange(data.status);
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir estado da chamada:', err.message);
+      }
     });
  
     this.candidatesUnsub = this.listenForCandidates(targetUserId, 'calleeCandidates');
@@ -175,6 +183,10 @@ export class WebRTCService {
           this.pc.addIceCandidate(new RTCIceCandidate(change.doc.data() as RTCIceCandidateInit)).catch(() => {});
         }
       });
+    }, (err) => {
+      if (err.code !== 'permission-denied') {
+        console.warn('Erro ao ouvir candidatos ICE:', err.message);
+      }
     });
   }
  

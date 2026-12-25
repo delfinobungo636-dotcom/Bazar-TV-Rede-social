@@ -19,7 +19,7 @@ import {
   Globe, ChevronLeft, CheckCheck, Clock, FileText, Download, Image as ImageIconLucide, Loader2,
   Bell, ChevronDown, Eye, Upload, Image as ImageIcon, User
 } from 'lucide-react';
-import { StoryViewer, StoryItem } from '../../../modules/Story/StoryViewer';
+import { StoryViewer, StoryItem, isStoryActive24h } from '../../../modules/Story/StoryViewer';
 import { StoryCreator } from '../../../modules/Story/StoryCreator';
 import { ProfileMediaModal } from './ProfileMediaModal';
 import { ProfileInboxModal } from './ProfileInboxModal';
@@ -29,6 +29,10 @@ import AudioDetailsModal from '../../pages/ClipsFeed/AudioDetailsModal';
 import { ImmersivePublishModal } from './ImmersivePublishModal';
 import ChatBotBazar from '../../../shared/components/ChatBotBazar';
 import { triggerSocialNotification } from '../../../shared/services/NotificationService';
+import { useModalBackHandler } from '../../../shared/hook/useModalBackHandler';
+
+const getAvatarFallback = (name?: string) =>
+  `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Bazar Social')}&background=18181b&color=ffffff&bold=true`;
 
 export interface User {
   id?: string; uid?: string; name?: string; email?: string; role?: string; profileImage?: string; coverImage?: string;
@@ -101,14 +105,23 @@ const useTimeBasedTheme = (): boolean => {
 };
 
 const useModalLifecycle = (isOpen: boolean, onClose: () => void) => {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
     window.addEventListener('keydown', handleKey);
-    return () => { document.body.style.overflow = prevOverflow; window.removeEventListener('keydown', handleKey); };
-  }, [isOpen, onClose]);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isOpen]);
 };
 
 // ==========================================
@@ -162,7 +175,7 @@ const SmartGridClip: React.FC<{
           ) : isHLS ? (
             <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-900 text-zinc-500">
                <Video className="w-6 h-6 mb-1 opacity-50" />
-               <span className="text-[9px] font-bold opacity-70">Bazar TV</span>
+               <span className="text-[9px] font-bold opacity-70">Bazar Social</span>
             </div>
           ) : (
             <video src={`${clip.videoUrl}#t=0.001`} className="w-full h-full object-cover" muted playsInline preload="metadata" />
@@ -215,7 +228,9 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
   const [otherProfileData, setOtherProfileData] = useState<User | null>(() => {
     return getPersistentCache(`bazar_profile_${routeUserId || myUid}`);
   });
- const displayUser: User = (isOwnProfile ? (userData || parentUser || {}) : (otherProfileData || {})) as User;
+  const displayUser: User = isOwnProfile
+    ? ((userData as User | null) || parentUser || {})
+    : (otherProfileData || {});
 
   const [savedClipsList, setSavedClipsList] = useState<ClipItem[]>([]);
   const [publishedClipsList, setPublishedClipsList] = useState<ClipItem[]>(() => {
@@ -343,14 +358,21 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         setOutgoingUsers(oUsers);
 
         if (!isOwnProfile && myUid) {
-          const [meSnap, followingSnap] = await Promise.all([
-            getDoc(doc(db, 'users', myUid)),
-            getDoc(doc(db, `users/${myUid}/following/${targetUserId}`))
-          ]);
-          if (meSnap.exists()) {
-            setMyOwnFriendIds(meSnap.data().friends || []);
+          try {
+            const meSnap = await getDoc(doc(db, 'users', myUid));
+            if (meSnap.exists()) {
+              setMyOwnFriendIds(meSnap.data().friends || []);
+            }
+          } catch (e: any) {
+            if (e?.code !== 'permission-denied') console.warn("Erro ao carregar amigos:", e);
           }
-          setIsFollowing(followingSnap.exists());
+          try {
+            const followingSnap = await getDoc(doc(db, `users/${myUid}/following/${targetUserId}`));
+            setIsFollowing(followingSnap.exists());
+          } catch (e: any) {
+            if (e?.code !== 'permission-denied') console.warn("Erro ao verificar seguidor:", e);
+            setIsFollowing(false);
+          }
         }
 
         if (targetData?.name) setEditName(targetData.name);
@@ -359,9 +381,23 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         if (targetData?.address) setEditAddress(targetData.address);
         if (targetData?.country) setEditCountry(targetData.country);
 
-        const storiesSnap = await getDocs(query(collection(db, 'stories'), where('userId', '==', targetUserId)));
-        setUserStories(storiesSnap.docs.map(d => ({ id: d.id, ...d.data() } as StoryItem)));
-      } catch (e) { console.error("Erro ao carregar perfil/stories:", e); }
+        try {
+          const storiesSnap = await getDocs(query(collection(db, 'stories'), where('userId', '==', targetUserId)));
+          const activeStories = storiesSnap.docs
+            .map(d => ({ id: d.id, ...d.data() } as StoryItem))
+            .filter(s => isStoryActive24h(s));
+          setUserStories(activeStories);
+        } catch (e: any) {
+          if (e?.code !== 'permission-denied') {
+            console.warn("Erro ao carregar stories:", e);
+          }
+          setUserStories([]);
+        }
+      } catch (e: any) {
+        if (e?.code !== 'permission-denied') {
+          console.warn("Erro ao carregar perfil:", e);
+        }
+      }
     };
 
     const fetchClipsSilently = async () => {
@@ -388,12 +424,29 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         }
 
         setPersistentCache(clipsCacheKey, { published, likes: totalLikes });
-      } catch (e) { console.error(e); }
+      } catch (e: any) {
+        if (e?.code !== 'permission-denied') {
+          console.warn(e);
+        }
+      }
     };
 
     fetchProfileAndStories();
     fetchClipsSilently();
   }, [targetUserId, isOwnProfile, myUid]);
+
+  const refreshStories = useCallback(async () => {
+    if (!targetUserId) return;
+    try {
+      const storiesSnap = await getDocs(query(collection(db, 'stories'), where('userId', '==', targetUserId)));
+      const activeStories = storiesSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() } as StoryItem))
+        .filter((s) => isStoryActive24h(s));
+      setUserStories(activeStories);
+    } catch {
+      // ignora
+    }
+  }, [targetUserId]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'profile' | 'cover') => {
     const file = e.target.files?.[0];
@@ -452,7 +505,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
 
       await triggerSocialNotification(
         targetId,
-        'group_accepted',
+        'friend_accepted',
         myUid,
         authUser?.displayName || userData?.name || 'Membro',
         authUser?.photoURL || userData?.profileImage || '',
@@ -526,6 +579,43 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
   useModalLifecycle(isLikesModalOpen, () => setIsLikesModalOpen(false));
   useModalLifecycle(isEditProfileOpen, () => setIsEditProfileOpen(false));
 
+  // Garante que o scroll vertical da página Perfil nunca fica bloqueado no computador (Mac/Windows)
+  const hasAnyFullscreenModalOpen = Boolean(
+    activeMediaClipId ||
+    isFollowModalOpen ||
+    isLikesModalOpen ||
+    isEditProfileOpen ||
+    isStoryViewerOpen ||
+    isStoryCreatorOpen ||
+    isInboxOpen ||
+    isSettingsModalOpen ||
+    isInsightsOpen ||
+    immersiveOpen ||
+    viewingImage ||
+    isChatbotOpen
+  );
+
+  useEffect(() => {
+    if (!hasAnyFullscreenModalOpen) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    }
+  }, [hasAnyFullscreenModalOpen]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+  }, [targetUserId]);
+
+  useModalBackHandler(isAvatarMenuOpen, () => setIsAvatarMenuOpen(false), 'profile-avatar-menu');
+  useModalBackHandler(Boolean(viewingImage), () => setViewingImage(null), 'profile-image-viewer');
+  useModalBackHandler(isFollowModalOpen, () => setIsFollowModalOpen(false), 'profile-follow-list');
+  useModalBackHandler(isEditProfileOpen, () => setIsEditProfileOpen(false), 'profile-edit');
+  useModalBackHandler(isLikesModalOpen, () => setIsLikesModalOpen(false), 'profile-likes');
+  useModalBackHandler(isInboxOpen, () => setIsInboxOpen(false), 'profile-inbox');
+  useModalBackHandler(audioDetailsOpen, () => setAudioDetailsOpen(false), 'profile-audio-details');
+
   if (!displayUser || (!isOwnProfile && !otherProfileData && !displayUser.name)) {
     return ( <div className={`min-h-screen ${isDay ? 'bg-[#f5f5f5] text-black' : 'bg-[#141414] text-white'} flex items-center justify-center`}><div className="animate-spin rounded-full h-10 w-10 border-t-2 border-red-600"></div></div> );
   }
@@ -552,10 +642,19 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         }}
       >
         <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/75 z-10" />
-        <img src={displayUser.coverImage || "https://images.unsplash.com/photo-1574267432553-4b4628081c31?q=80&w=2031&auto=format&fit=crop"} alt="Capa" className="w-full h-full object-cover absolute inset-0 opacity-80 group-hover:opacity-95 transition-opacity" />
+        {displayUser.coverImage ? (
+          <img
+            src={displayUser.coverImage}
+            alt="Capa"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover absolute inset-0 opacity-85 group-hover:opacity-95 transition-opacity"
+          />
+        ) : (
+          <div className="w-full h-full absolute inset-0 bg-gradient-to-br from-[#2b090d] via-[#121216] to-black" />
+        )}
         
         <div className="absolute left-4 z-20" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
-          <button onClick={(e) => { e.stopPropagation(); onBack ? onBack() : navigate(-1); }} className="flex items-center justify-center w-9 h-9 bg-black/55 backdrop-blur-md rounded-full text-white hover:bg-white/20 transition-all active:scale-95" aria-label="Voltar">←</button>
+          <button onClick={(e) => { e.stopPropagation(); onBack ? onBack() : navigate(-1); }} className="flex items-center justify-center w-10 h-10 bg-black/55 backdrop-blur-md rounded-full text-white hover:bg-white/20 transition-all active:scale-95" aria-label="Voltar">←</button>
         </div>
       </div>
 
@@ -566,7 +665,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
             
             <div className="relative group shrink-0 -mt-10 sm:-mt-12 md:-mt-16">
               <div 
-                className={`w-24 h-24 md:w-32 md:h-32 rounded-full border-4 ${isDay ? 'border-white' : 'border-[#141414]'} bg-zinc-900 overflow-hidden shadow-2xl relative p-0.5 ${hasActiveStories ? 'bg-gradient-to-tr from-yellow-400 via-red-500 to-purple-600 cursor-pointer animate-pulse' : 'bg-zinc-700'}`} 
+                className={`w-24 h-24 md:w-32 md:h-32 rounded-full border-4 ${isDay ? 'border-white' : 'border-[#141414]'} bg-zinc-900 overflow-hidden shadow-2xl relative p-0.5 ${hasActiveStories ? 'bg-gradient-to-tr from-amber-400 via-red-600 to-rose-500 cursor-pointer' : 'bg-zinc-700'}`} 
                 onClick={() => { 
                   if (hasActiveStories) {
                     setIsStoryViewerOpen(true);
@@ -578,7 +677,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
               >
                 <div className="w-full h-full rounded-full overflow-hidden bg-zinc-900 relative">
                   {displayUser.profileImage ? ( 
-                    <img src={displayUser.profileImage} alt="Perfil" className="w-full h-full object-cover" /> 
+                    <img src={displayUser.profileImage} alt="Perfil" referrerPolicy="no-referrer" className="w-full h-full object-cover" /> 
                   ) : ( 
                     <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-red-600 to-black text-white text-2xl font-bold">{displayUser?.name?.charAt(0).toUpperCase() || "?"}</div> 
                   )}
@@ -588,7 +687,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
               {isOwnProfile && ( 
                 <button 
                   onClick={(e) => { e.stopPropagation(); setIsAvatarMenuOpen(true); }} 
-                  className="absolute bottom-0 right-0 bg-blue-600 hover:bg-blue-500 text-white rounded-full p-2 border-2 border-current shadow-lg z-30 transition-transform active:scale-95 cursor-pointer"
+                  className="absolute bottom-0 right-0 bg-red-600 hover:bg-red-500 text-white rounded-full p-2 border-2 border-current shadow-lg z-30 transition-transform active:scale-95 cursor-pointer"
                   title="Opções de Perfil e Story"
                 >
                   <Plus size={15} strokeWidth={3} />
@@ -598,10 +697,10 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
 
             <div className="flex flex-col text-left min-w-0 w-full pb-1 sm:pb-2 md:pb-3">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h1 className="text-xl md:text-2xl font-black tracking-tight truncate">{displayUser.name || "Bazar TV"}</h1>
+                <h1 className="text-xl md:text-2xl font-black tracking-tight truncate">{displayUser.name || "Bazar Social"}</h1>
                 {(followersCount > 50 || displayUser.verified) && <ShieldCheck className="text-blue-500 w-4 h-4 shrink-0" fill="currentColor" />}
               </div>
-              <p className={`text-[11px] ${textMutedClass} font-medium truncate`}>@{displayUser.name?.toLowerCase().replace(/\s/g, '') || "bazartv"}</p>
+              <p className={`text-[11px] ${textMutedClass} font-medium truncate`}>@{displayUser.name?.toLowerCase().replace(/\s/g, '') || "bazarsocial"}</p>
               
               <div className="flex items-center gap-x-3 gap-y-1 text-xs mt-2 flex-wrap">
                 <button type="button" onClick={() => handleOpenFollowersModal('followers')} className="cursor-pointer hover:underline"><strong className="font-extrabold">{formatCount(followersCount)}</strong> Seguidores</button>
@@ -629,8 +728,8 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
           <div className="flex flex-col items-end gap-2 w-full sm:w-auto mt-2 sm:mt-0">
             {isOwnProfile ? (
               <div className="flex flex-col gap-2 w-full">
-                <button onClick={() => setIsInboxOpen(true)} className={`w-full px-6 py-2 rounded-full font-bold text-xs flex items-center justify-center gap-2 transition-all duration-300 shadow-sm border ${isDay ? 'bg-zinc-100 border-zinc-300 text-zinc-900 hover:bg-zinc-200' : 'bg-zinc-900/90 border-zinc-700 text-zinc-100 hover:bg-zinc-800' } active:scale-95`}>
-                  <MessageSquare size={13} className="text-blue-500 animate-pulse" /> <span>Mensagens</span>
+                <button onClick={() => setIsInboxOpen(true)} className={`w-full px-6 py-2.5 rounded-full font-bold text-xs flex items-center justify-center gap-2 transition-all duration-300 shadow-sm border ${isDay ? 'bg-zinc-100 border-zinc-300 text-zinc-900 hover:bg-zinc-200' : 'bg-zinc-900/90 border-zinc-700 text-zinc-100 hover:bg-zinc-800' } active:scale-95`}>
+                  <MessageSquare size={14} className="text-blue-500" /> <span>Mensagens</span>
                 </button>
                 
                 <div className="flex items-center gap-1.5 w-full">
@@ -659,7 +758,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
 
       <div className={`w-full h-px ${isDay ? 'bg-zinc-200' : 'bg-white/10'}`} />
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 flex items-center gap-2.5 overflow-x-auto custom-scrollbar py-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 flex items-center gap-2.5 overflow-x-auto overscroll-x-contain no-scrollbar py-4">
         {[ 
           { id: 'cortes', label: `Publicações (${sortedPublishedClips.length})` }, 
           { id: 'friends', label: `Amigos (${friendIds.length})` }, 
@@ -715,7 +814,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
                   {incomingUsers.map(u => (
                     <div key={u.id} className="flex items-center justify-between bg-black/20 p-2.5 rounded-xl">
                       <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => navigate(`/profile/${u.id}`)}>
-                        <img src={u.profileImage || 'https://via.placeholder.com/40'} alt="" className="w-9 h-9 rounded-full object-cover" />
+                        <img src={u.profileImage || getAvatarFallback(u.name)} referrerPolicy="no-referrer" alt="" className="w-9 h-9 rounded-full object-cover" />
                         <span className="font-bold text-xs">{u.name}</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -734,7 +833,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
                 <div className="flex items-center gap-2 overflow-x-auto py-1">
                   {mutualFriends.map(mf => (
                     <div key={mf.id} onClick={() => navigate(`/profile/${mf.id}`)} className="flex items-center gap-1.5 bg-black/30 px-2.5 py-1 rounded-full cursor-pointer shrink-0">
-                      <img src={mf.profileImage || 'https://via.placeholder.com/20'} alt="" className="w-5 h-5 rounded-full object-cover" />
+                      <img src={mf.profileImage || getAvatarFallback(mf.name)} referrerPolicy="no-referrer" alt="" className="w-5 h-5 rounded-full object-cover" />
                       <span className="font-bold text-[11px] text-white">{mf.name}</span>
                     </div>
                   ))}
@@ -752,7 +851,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
                     <div key={u.id} className={`flex items-center justify-between p-3 rounded-2xl border ${isDay ? 'bg-zinc-100 border-zinc-200' : 'bg-zinc-900 border-zinc-800'}`}>
                       <div className="flex items-center gap-3 cursor-pointer" onClick={() => navigate(`/profile/${u.id}`)}>
                         <div className="relative">
-                          <img src={u.profileImage || 'https://via.placeholder.com/40'} alt="" className="w-10 h-10 rounded-full object-cover" />
+                          <img src={u.profileImage || getAvatarFallback(u.name)} referrerPolicy="no-referrer" alt="" className="w-10 h-10 rounded-full object-cover" />
                           <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-zinc-900" title="Ativo recentemente" />
                         </div>
                         <div>
@@ -1040,7 +1139,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
                 {followModalUsers.map(u => (
                   <div key={u.id} className={`flex items-center justify-between p-3 rounded-2xl border transition-colors cursor-pointer ${isDay ? 'bg-white border-zinc-200 hover:bg-zinc-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800/80'}`} onClick={() => { setIsFollowModalOpen(false); navigate(`/profile/${u.id}`); }}>
                     <div className="flex items-center gap-3">
-                      <img src={u.profileImage || 'https://via.placeholder.com/40'} className="w-12 h-12 rounded-full object-cover shadow-sm" alt="" />
+                      <img src={u.profileImage || getAvatarFallback(u.name)} referrerPolicy="no-referrer" className="w-12 h-12 rounded-full object-cover shadow-sm" alt="" />
                       <div>
                         <p className="font-bold text-sm">{u.name}</p>
                         <p className={`text-xs ${textMutedClass}`}>@{u.name?.toLowerCase().replace(/\s/g, '')}</p>
@@ -1094,6 +1193,9 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         <StoryViewer
           stories={userStories}
           currentUserId={myUid}
+          currentUserName={userData?.name || authUser?.displayName || 'Membro Bazar'}
+          isOwner={isOwnProfile}
+          onShowToast={showToast}
           onClose={() => setIsStoryViewerOpen(false)}
         />
       )}
@@ -1103,6 +1205,7 @@ const UserProfile: React.FC<UserProfileProps> = ({ user: parentUser, onBack, onU
         onClose={() => setIsStoryCreatorOpen(false)}
         user={userData || parentUser}
         onShowToast={showToast}
+        onPublished={refreshStories}
       />
 
       {isChatbotOpen && <ChatBotBazar embedded onClose={() => setIsChatbotOpen(false)} />}

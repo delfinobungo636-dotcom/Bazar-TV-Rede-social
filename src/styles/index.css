@@ -10,17 +10,55 @@
   font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  /* Cor sólida para fundo - evita cálculos de transparência pesados */
-  background-color: #141414; 
-  color: rgba(255, 255, 255, 0.87);
+  /* Cor sólida profunda para experiência full-screen edge-to-edge */
+  background-color: #050505;
+  color: rgba(255, 255, 255, 0.92);
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-width: 320px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: #050505;
+  color-scheme: dark;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior-x: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-width: 320px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: #050505;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
   cursor: default !important;
-  overflow-x: hidden;
+  overscroll-behavior-y: none;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    overscroll-behavior: none;
+  }
 }
 
 a, button, [role="button"] {
@@ -28,81 +66,33 @@ a, button, [role="button"] {
 }
 
 /* Esconder a scrollbar em todos os navegadores, mas manter o scroll funcional */
-.scrollbar-hide::-webkit-scrollbar {
+.scrollbar-hide::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
-.scrollbar-hide {
+.scrollbar-hide,
+.scrollbar-none {
   -ms-overflow-style: none;  /* IE e Edge */
   scrollbar-width: none;  /* Firefox */
 }
 
-/* Forçar o content container a não transbordar no eixo X */
-body {
-  overflow-x: hidden !important;
+/* Scrollbar discreta e utilizável no computador (Windows & Mac) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 6px;
 }
 
-/* 3. A barrinha que se move - HORIZONTAL (A Ilusão dos 3 Traços) */
-::-webkit-scrollbar-thumb:horizontal {
-  background-color: transparent; /* Esconde a barra gigante real */
-  background-image: repeating-linear-gradient(
-    90deg,
-    #ef4444 0px,
-    #ef4444 12px,   /* Comprimento de cada traço */
-    transparent 12px,
-    transparent 16px  /* Espaço vazio entre os traços */
-  );
-  /* 12px (traço) + 4px (espaço) x 3 = ~44px. Isto força o desenho a ser curto! */
-  background-size: 44px 100%; 
-  background-repeat: no-repeat;
-  background-position: right center; /* Cola os 3 traços no canto direito! */
-  border-radius: 10px;
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-/* Quando passas o rato por cima */
-::-webkit-scrollbar-thumb:horizontal:hover {
-  background-image: repeating-linear-gradient(
-    90deg,
-    #ff2a2a 0px,
-    #ff2a2a 12px,
-    transparent 12px,
-    transparent 16px
-  );
-  background-size: 44px 100%;
-  background-repeat: no-repeat;
-  background-position: right center;
+::-webkit-scrollbar-thumb {
+  background-color: rgba(161, 161, 170, 0.35);
+  border-radius: 9999px;
 }
 
-/* 4. A barrinha que se move - VERTICAL (Efeito de cima para baixo) */
-::-webkit-scrollbar-thumb:vertical {
-  background-color: transparent;
-  background-image: repeating-linear-gradient(
-    180deg,
-    #ef4444 0px,
-    #ef4444 15px,
-    transparent 15px,
-    transparent 22px
-  );
-  border-radius: 10px;
-}
-
-/* 5. Quando passas o rato por cima (fica com um vermelho mais vivo) */
 ::-webkit-scrollbar-thumb:hover {
-  background-image: repeating-linear-gradient(
-    90deg,
-    #ff2a2a 0px,
-    #ff2a2a 15px,
-    transparent 15px,
-    transparent 22px
-  );
-}
-::-webkit-scrollbar-thumb:vertical:hover {
-  background-image: repeating-linear-gradient(
-    180deg,
-    #ff2a2a 0px,
-    #ff2a2a 15px,
-    transparent 15px,
-    transparent 22px
-  );
+  background-color: rgba(239, 68, 68, 0.75);
 }
 
 /* =========================
@@ -141,8 +131,8 @@ body {
   display: none; /* Chrome, Safari e Opera */
 }
 
-/* Evita transbordos laterais da página que causam as barras fantasmas horizontais */
+/* Evita transbordos laterais da página sem criar um segundo container de scroll no body */
 body, html {
-  overflow-x: hidden !important;
+  overflow-x: clip !important;
   overscroll-behavior-x: none;
 }

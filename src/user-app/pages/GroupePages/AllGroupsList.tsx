@@ -128,7 +128,7 @@ export const AllGroupsList: React.FC<AllGroupsListProps> = ({
 
             <div className="p-3 space-y-3">
               <div>
-                <p className={`text-[10px] ${muted} line-clamp-2 min-h-[30px]`}>{group.description || 'Comunidade Bazar TV.'}</p>
+                <p className={`text-[10px] ${muted} line-clamp-2 min-h-[30px]`}>{group.description || 'Comunidade Bazar Social.'}</p>
                 <div className="flex items-center gap-2 mt-2">
                   <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-red-600/10 text-red-500">{group.category || 'Geral'}</span>
                   <span className={`text-[9px] ${muted}`}>{group.visibility === 'private' ? 'Privado' : 'Público'}</span>

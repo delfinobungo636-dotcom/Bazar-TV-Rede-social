@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Facebook, Instagram, Twitter, Youtube } from 'lucide-react';
+import BazarSocialLogo from '../../../shared/components/BazarSocialLogo';
 
 const useTimeBasedTheme = (): boolean => {
   const [isDayTime, setIsDayTime] = useState<boolean>(true);
@@ -43,8 +44,8 @@ const Footer = () => {
       <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
         
         <div>
-          <h3 className="text-xl font-bold mb-4 text-red-600">BAZAR TV</h3>
-          <p className={`${mutedText} text-sm`}>A primeira rede social de cortes, destaques e lives de Angola. Feita para criadores e fãs.</p>
+          <BazarSocialLogo variant={isDay ? 'light' : 'dark'} size="sm" className="mb-4" />
+          <p className={`${mutedText} text-sm`}>A rede social angolana de cortes verticais, stories e comunidades ao vivo. Feita para criadores e fãs.</p>
         </div>
         
         <div>
@@ -88,7 +89,7 @@ const Footer = () => {
       </div>
       
       <div className={`text-center ${mutedText} text-xs border-t ${borderTop} pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-7xl mx-auto`}>
-        <span>© 2026 Bazar TV Angola. Todos os direitos reservados.</span>
+        <span>© 2026 Bazar Social Angola. Todos os direitos reservados.</span>
         <span className="text-[10px] opacity-70">Cabinda • Luanda</span>
       </div>
     </footer>

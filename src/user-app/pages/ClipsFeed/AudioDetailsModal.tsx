@@ -139,7 +139,7 @@ export const AudioDetailsModal: React.FC<AudioDetailsModalProps> = ({
         {/* Caixa descritiva de Ação */}
         <div className={`w-full max-w-lg mx-auto border rounded-2xl p-4 text-left shadow-sm ${cardBg}`}>
           <p className="text-xs text-zinc-400 leading-relaxed">
-            Este som está a ser utilizado em várias publicações na Bazar TV. Podes usá-lo para impulsionar o teu próximo corte ou criar um slideshow.
+            Este som está a ser utilizado em várias publicações na Bazar Social. Podes usá-lo para impulsionar o teu próximo corte ou criar um slideshow.
           </p>
         </div>
 

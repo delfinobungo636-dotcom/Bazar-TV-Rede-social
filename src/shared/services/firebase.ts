@@ -5,18 +5,26 @@ import { getStorage } from "firebase/storage";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import { getAnalytics, isSupported } from "firebase/analytics";
 
-// 🚨 A CONFIGURAÇÃO DO PROJETO REAL BAZAR TV (Social Core)
-const firebaseConfig = {
-  apiKey: "AIzaSyADUCmDXDVGkxsV3cwvS7gn1WqKHO8Ya_A",
-  authDomain: "bazar-social-80e9c.firebaseapp.com",
-  projectId: "bazar-social-80e9c",
-  storageBucket: "bazar-social-80e9c.firebasestorage.app",
-  messagingSenderId: "407124820321",
-  appId: "1:407124820321:web:afe39816a04136ea770520",
-  measurementId: "G-YGVRC5D1GN"
+const env = import.meta.env;
+
+// Configuração carregada via variáveis de ambiente (.env / .env.example)
+export const firebaseConfig = {
+  apiKey: env.VITE_FIREBASE_API_KEY || "",
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || "",
+  projectId: env.VITE_FIREBASE_PROJECT_ID || "",
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || "",
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || "",
+  appId: env.VITE_FIREBASE_APP_ID || "",
+  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || "",
 };
 
-// 1. Inicializa o App com o cérebro correto
+if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
+  console.warn(
+    "[Bazar Social] Chaves Firebase em falta no ficheiro .env. Copia .env.example para .env e preenche VITE_FIREBASE_*."
+  );
+}
+
+// 1. Inicializa o App Firebase
 export const app = initializeApp(firebaseConfig);
 
 // 2. Inicializa o Analytics de forma segura para exportação
@@ -24,13 +32,16 @@ export const analyticsPromise = isSupported().then((yes) => (yes ? getAnalytics(
 
 // 3. Exporta TODAS as ferramentas ligadas à base de dados Social
 export const auth = getAuth(app);           // Para os Logins e Gestão de Criadores
-export const db = getFirestore(app);        // Para as Coleções (clips, users, social_active_sessions)
+export const db = getFirestore(app);        // Para as Coleções (clips, users, active_sessions)
 export const functions = getFunctions(app); // Para a lógica de Backend (Bazar AI, Webhooks)
 export const storage = getStorage(app);     // Para o Upload de Cortes (Vídeos), Avatares e Capas
 
-// 🚀 REDIRECIONAMENTO AUTOMÁTICO DE LOCALHOST PARA OS EMULADORES
-if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-  //connectFirestoreEmulator(db, 'localhost', 8080);
-  //connectFunctionsEmulator(functions, 'localhost', 5001);
-  console.log("⚡ Emuladores Locais integrados com sucesso na Bazar TV (Rede Social)!");
+// Emuladores locais (ativar apenas se VITE_USE_FIREBASE_EMULATORS="true")
+if (
+  env.VITE_USE_FIREBASE_EMULATORS === "true" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+) {
+  connectFirestoreEmulator(db, "localhost", 8080);
+  connectFunctionsEmulator(functions, "localhost", 5001);
+  console.log("⚡ Emuladores Locais do Firebase ativos na Bazar Social!");
 }
