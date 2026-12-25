@@ -9,7 +9,7 @@ import { AuthProvider } from './shared/context/AuthContext';
 // Regista o Service Worker PWA para atualizações automáticas e suporte offline
 registerSW({
   immediate: true,
-  onRegisterError(error) {
+  onRegisterError(error: any) {
     console.warn('Registo PWA ignorado neste ambiente:', error);
   },
 });
